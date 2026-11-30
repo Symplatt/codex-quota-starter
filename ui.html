@@ -2766,7 +2766,7 @@
       }
       .settings-list {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, max-content));
+        grid-template-columns: repeat(3, minmax(0, max-content));
         gap: 12px clamp(32px, 5vw, 48px);
       }
       .settings-list label {
@@ -2780,6 +2780,11 @@
         height: 15px;
         flex: none;
         margin: 0;
+      }
+      @media (max-width: 600px) {
+        .settings-list {
+          grid-template-columns: repeat(2, minmax(0, max-content));
+        }
       }
       @media (prefers-reduced-motion: reduce) {
         html {
@@ -3740,16 +3745,16 @@
             <span>关闭软件后依然每分钟检测额度变化</span>
           </label>
           <label>
+            <input type="checkbox" id="delay-error-banner" disabled onchange="setDelayErrorBanner(this.checked)" />
+            <span>出错后5分钟再提示</span>
+          </label>
+          <label>
             <input type="checkbox" id="weekly-auto-plan" checked />
             <span>切换到周额度时自动使用规划统计</span>
           </label>
           <label>
             <input type="checkbox" id="primary-auto-history" checked />
             <span>切换到五小时额度时自动使用历程统计</span>
-          </label>
-          <label>
-            <input type="checkbox" id="delay-error-banner" disabled onchange="setDelayErrorBanner(this.checked)" />
-            <span>出错后5分钟再提示</span>
           </label>
         </div>
         <div class="small" id="startup-error" role="status"></div>
@@ -4935,6 +4940,8 @@
       let chartSignature = "";
       let planningRecheckPending = false;
       const chartPreferencesKey = "quota-starter:chart-preferences:v1";
+      // A 60-second wait plus detection time can skip a minute bucket.
+      const primaryChartMaxInterval = 90;
       const weeklyAutoPlan = $("weekly-auto-plan"),
         primaryAutoHistory = $("primary-auto-history");
       function restoreChartPreferences() {
@@ -5004,16 +5011,21 @@
         const weekly = key === "secondaryRemaining";
         const samples = new Map();
         for (const point of history) {
-          const sampledAt = planning ? (point.checkedAt ?? point.minute) : point.minute;
+          const checkedAt = point.checkedAt ?? point.minute;
+          const sampledAt = planning ? checkedAt : point.minute;
           if (sampledAt < start || sampledAt > end || !Number.isFinite(point[key])) continue;
           const bucket = weekly ? Math.ceil(sampledAt / 3600) - 1 : point.minute / 60;
           const at = weekly ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
-          samples.set(bucket, { at, sampledAt, bucket, value: point[key] });
+          samples.set(bucket, { at, sampledAt, bucket, checkedAt, value: point[key] });
         }
         const points = [...samples.values()];
         for (let i = 0; i < points.length; i++) {
           const previous = points[i - 1], point = points[i];
-          point.delta = previous && point.bucket - previous.bucket === 1
+          const elapsed = point.checkedAt - previous?.checkedAt;
+          const continuous = weekly
+            ? previous && point.bucket - previous.bucket === 1
+            : elapsed > 0 && elapsed <= primaryChartMaxInterval;
+          point.delta = continuous
             ? point.value - previous.value
             : null;
         }

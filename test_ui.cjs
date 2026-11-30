@@ -105,6 +105,25 @@ test('minute chart keeps gaps unknown and reports consumption separately from re
  p.e('chart-quota').value='secondaryRemaining';p.run('renderChart()');assert.equal(p.e('chart-empty').hidden,false);
 });
 
+test('five-hour charts connect delayed reads across minute buckets but keep longer gaps',async()=>{
+ const p=setup();await p.respond(status());
+ p.c.history=[
+  {minute:0,checkedAt:59,primaryRemaining:90},
+  {minute:120,checkedAt:121,primaryRemaining:88},
+  {minute:180,checkedAt:211,primaryRemaining:85},
+  {minute:300,checkedAt:302,primaryRemaining:100},
+ ];
+ for(const planning of [false,true]){
+  const points=`chartData(history,0,302,'primaryRemaining',${planning})`;
+  const samples=JSON.parse(p.run(`JSON.stringify(${points})`));
+  assert.deepEqual(samples.map(sample=>sample.delta),[null,-2,-3,null]);
+  assert.deepEqual(samples.map(sample=>sample.at),planning?[59,121,211,302]:[0,120,180,300]);
+  const path=p.run(`chartPath(${points},v=>v,v=>v)`);
+  assert.equal((path.match(/C/g)||[]).length,2);
+  assert.ok(path.endsWith(`M${planning?302:300} 100 l0 0`));
+ }
+});
+
 test('smooth line preserves steep drops, extrema, and disconnect gaps',async()=>{
  const p=setup();await p.respond(status());
  p.c.points=[{at:0,value:90,delta:null},{at:60,value:89,delta:-1},{at:120,value:60,delta:-29},{at:180,value:61,delta:1},{at:300,value:40,delta:null}];
