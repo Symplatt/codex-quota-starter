@@ -4940,8 +4940,6 @@
       let chartSignature = "";
       let planningRecheckPending = false;
       const chartPreferencesKey = "quota-starter:chart-preferences:v1";
-      // A 60-second wait plus detection time can skip a minute bucket.
-      const primaryChartMaxInterval = 90;
       const weeklyAutoPlan = $("weekly-auto-plan"),
         primaryAutoHistory = $("primary-auto-history");
       function restoreChartPreferences() {
@@ -5008,6 +5006,8 @@
         return node;
       }
       function chartData(history, start, end, key, planning = false) {
+        // A 60-second wait plus detection time can skip a minute bucket.
+        const primaryMaxInterval = 90;
         const weekly = key === "secondaryRemaining";
         const samples = new Map();
         for (const point of history) {
@@ -5024,7 +5024,7 @@
           const elapsed = point.checkedAt - previous?.checkedAt;
           const continuous = weekly
             ? previous && point.bucket - previous.bucket === 1
-            : elapsed > 0 && elapsed <= primaryChartMaxInterval;
+            : elapsed > 0 && elapsed <= primaryMaxInterval;
           point.delta = continuous
             ? point.value - previous.value
             : null;

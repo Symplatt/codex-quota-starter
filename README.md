@@ -192,7 +192,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Stop.ps1
 
 ## 项目信息
 
-当前源码版本 **v1.10.1**。这是独立工具，并非 OpenAI 官方产品，采用 [MIT License](LICENSE)。
+当前源码版本 **v1.10.2**。这是独立工具，并非 OpenAI 官方产品，采用 [MIT License](LICENSE)。
 
 - [版本更新记录](CHANGELOG.md)
 - [机制说明](MECHANISM.md)
