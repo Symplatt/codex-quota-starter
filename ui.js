@@ -85,7 +85,9 @@ function renderQuota(id, quota, weeklyResetAt) {
           ? "更新：" + weeklyResetText(weeklyResetAt)
           : "预计更新待检测"
         : value > 0
-          ? "可正常发送请求"
+          ? value < 10
+            ? "额度即将耗尽"
+            : "可正常发送请求"
           : "额度已用尽";
   if (id === "weekly")
     $("weekly-copy").title =
@@ -688,7 +690,18 @@ function activityText(event) {
     if (d.model) details.push("模型：" + d.model + (d.effort ? " · " + d.effort : ""));
     if (d.resultPath) details.push("结果文档：" + d.resultPath);
   } else if (event.kind === "trigger") {
-    details.push(labels[d.status] || d.status || "");
+    const refreshed = [];
+    if (d.status === "completed" && d.before && d.after) {
+      for (const [key, label] of [
+        ["primary", "5小时额度已刷新"],
+        ["secondary", "周额度已刷新"],
+      ]) {
+        const before = d.before[key],
+          after = d.after[key];
+        if (before && after && after.resetsAt > before.resetsAt + 5) refreshed.push(label);
+      }
+    }
+    details.push([labels[d.status] || d.status || "", ...refreshed].join("；"));
     if (d.evidence) details.push(d.evidence);
     else details.push("请求已预留，本周期不重复提交");
     if (d.stoppedReason) details.push(d.stoppedReason);
@@ -1477,3 +1490,18 @@ restoreStatus();
 setInterval(countdown, 1000);
 setInterval(refresh, 3000);
 refresh();
+
+let titleClicks = 0,
+  titleBubbleTimer;
+$("app-title").addEventListener("click", () => {
+  if (titleClicks >= 20) return;
+  titleClicks++;
+  if (titleClicks !== 10 && titleClicks !== 20) return;
+  const bubble = $("title-bubble");
+  bubble.textContent = titleClicks === 10 ? "你点我也没用啊" : "连点100次有惊喜哦";
+  bubble.hidden = false;
+  clearTimeout(titleBubbleTimer);
+  titleBubbleTimer = setTimeout(() => {
+    bubble.hidden = true;
+  }, 3000);
+});

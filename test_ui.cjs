@@ -1301,3 +1301,45 @@ test("external script binds the existing controls and setting values", async () 
     ["delay", false],
   ]);
 });
+
+test("remaining quota warns below ten percent and keeps exhausted state", async () => {
+  const p = setup();
+  await p.respond(status());
+  for (const [used, text] of [
+    [90, "可正常发送请求"],
+    [91, "额度即将耗尽"],
+    [100, "额度已用尽"],
+  ]) {
+    p.c.used = used;
+    p.run('renderQuota("remaining", {usedPercent:used})');
+    assert.equal(p.e("remaining-copy").textContent, text);
+  }
+});
+test("completed request lists only verified refreshed quota windows", async () => {
+  const p = setup();
+  await p.respond(status());
+  p.c.record = {
+    kind: "trigger",
+    detail: {
+      status: "completed",
+      before: { primary: { resetsAt: 10 }, secondary: { resetsAt: 20 } },
+      after: { primary: { resetsAt: 30 }, secondary: { resetsAt: 40 } },
+    },
+  };
+  assert.match(p.run("activityText(record)[1]"), /^已完成；5小时额度已刷新；周额度已刷新/);
+  p.c.record.detail.after = null;
+  assert.doesNotMatch(p.run("activityText(record)[1]"), /额度已刷新/);
+});
+test("title responds only at its two click thresholds", async () => {
+  const p = setup();
+  await p.respond(status());
+  const click = p.e("app-title").events.click;
+  for (let i = 0; i < 10; i++) click();
+  assert.equal(p.e("title-bubble").textContent, "你点我也没用啊");
+  for (let i = 0; i < 10; i++) click();
+  assert.equal(p.e("title-bubble").textContent, "连点100次有惊喜哦");
+  p.e("title-bubble").hidden = true;
+  for (let i = 0; i < 1000; i++) click();
+  assert.equal(p.e("title-bubble").hidden, true);
+  p.run("clearTimeout(titleBubbleTimer)");
+});

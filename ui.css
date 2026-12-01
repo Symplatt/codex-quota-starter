@@ -3311,3 +3311,37 @@ body.page-scrolled:before {
     width: 100%;
   }
 }
+
+.title-wrap {
+  position: relative;
+}
+#app-title {
+  cursor: pointer;
+  user-select: none;
+}
+#title-bubble {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 20;
+  white-space: nowrap;
+  padding: 8px 12px;
+  border: 1px solid #c6d4c8;
+  border-radius: 12px;
+  background: #fff;
+  color: #28533c;
+  box-shadow: 0 3px 12px #173c2315;
+  font-size: 13px;
+}
+#title-bubble::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: 22px;
+  width: 8px;
+  height: 8px;
+  background: #fff;
+  border-left: 1px solid #c6d4c8;
+  border-top: 1px solid #c6d4c8;
+  transform: rotate(45deg);
+}
