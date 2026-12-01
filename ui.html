@@ -2775,6 +2775,9 @@
         gap: 8px;
         font-size: 14px;
       }
+      .settings-list .delay-error-option {
+        padding-inline-start: 12px;
+      }
       .settings-list input[type="checkbox"] {
         width: 15px;
         height: 15px;
@@ -2802,19 +2805,6 @@
       /* The rotated 8px arrow extends 8px beyond the shortened rail. */
       .timeline-rail:after {
         right: -6.343px;
-      }
-      #tasks-panel {
-        --task-action-width: 78px;
-      }
-      #tasks-panel .section-head {
-        flex-wrap: wrap;
-        gap: 12px;
-        margin-bottom: 28px;
-        align-items: flex-start;
-      }
-      #task-settings-open,
-      #task-new {
-        width: var(--task-action-width);
       }
       .task-actions {
         display: flex;
@@ -3677,28 +3667,6 @@
           <div id="chart-empty" class="chart-empty">等待额度检测</div>
         </div>
       </section>
-      <section class="panel" id="tasks-panel" aria-labelledby="tasks-title">
-        <div class="section-head">
-          <div class="task-heading">
-            <h2 class="card-title" id="tasks-title">
-              <button class="panel-jump" id="tasks-jump" type="button">
-                预设任务
-              </button>
-            </h2>
-            <p class="small task-subtitle" id="task-sync" role="status">
-              任务状态每 2 秒更新
-            </p>
-          </div>
-          <div class="task-actions">
-            <span class="small" id="task-count" role="status"></span>
-            <button id="task-settings-open" type="button">任务设置</button>
-            <button id="task-new" class="primary" type="button">
-              新建任务
-            </button>
-          </div>
-        </div>
-        <div id="task-list"><p class="task-empty">正在读取任务</p></div>
-      </section>
       <section class="panel" id="activity-panel">
         <div class="section-head">
           <h2 class="card-title">
@@ -3744,7 +3712,7 @@
             <input type="checkbox" id="poll-while-paused" disabled onchange="setPollWhilePaused(this.checked)" />
             <span>关闭软件后依然每分钟检测额度变化</span>
           </label>
-          <label>
+          <label class="delay-error-option">
             <input type="checkbox" id="delay-error-banner" disabled onchange="setDelayErrorBanner(this.checked)" />
             <span>出错后5分钟再提示</span>
           </label>
@@ -3802,9 +3770,6 @@
       <button type="button" data-target="quota-chart-panel">
         <span class="node-dot"></span><span>额度变化</span>
       </button>
-      <button type="button" data-target="tasks-panel">
-        <span class="node-dot"></span><span>预设任务</span>
-      </button>
       <button type="button" data-target="activity-panel">
         <span class="node-dot"></span><span>日志</span>
       </button>
@@ -3812,269 +3777,6 @@
         <span class="node-dot"></span><span>设置</span>
       </button>
     </nav>
-    <dialog
-      id="task-dialog"
-      class="task-dialog"
-      aria-labelledby="task-dialog-title"
-    >
-      <div class="task-dialog-head">
-        <h2 id="task-dialog-title">新建预设任务</h2>
-        <button type="button" data-close="task-dialog" aria-label="关闭">
-          ×
-        </button>
-      </div>
-      <form id="task-form" class="task-form">
-        <label class="task-wide"
-          >任务名称<input
-            id="task-title"
-            required
-            maxlength="100"
-            placeholder="例如：整理研究笔记"
-        /></label>
-        <label
-          >模型<select id="task-model">
-            <option value="gpt-6-astra">GPT-6 Astra</option>
-            <option value="gpt-6.1-sol">GPT-6.1 Sol</option>
-          </select></label
-        >
-        <label
-          >推理强度<select id="task-effort">
-            <option value="low">轻度 · low</option>
-            <option value="medium" selected>中度 · medium</option>
-            <option value="high">高度 · high</option>
-            <option value="xhigh">更高 · xhigh</option>
-            <option value="max">最高 · max</option>
-            <option value="ultra">极高 · ultra</option>
-          </select></label
-        >
-        <label
-          >开始方式<select id="task-mode">
-            <option value="time">指定时间</option>
-            <option value="quota">五小时额度回满后立即执行</option>
-          </select></label
-        >
-        <label id="task-time-field"
-          >开始时间（北京时间）<input
-            id="task-time"
-            type="datetime-local"
-            step="1"
-            required
-        /></label>
-        <label class="task-wide"
-          >文档来源<select id="task-source">
-            <option value="new">填写内容，生成新 MD</option>
-            <option value="existing">读取已有 MD</option>
-            <option value="snapshot" hidden disabled>修改任务快照</option>
-          </select></label
-        >
-        <label class="task-wide"
-          >任务文档路径<span class="task-path-row"
-            ><input
-              id="task-path"
-              placeholder="留空使用默认目录，自动生成独立 MD 文件"
-            /><button id="task-pick-file" type="button">选择文件</button
-            ><button id="task-read" type="button" hidden>读取文档</button></span
-          ></label
-        >
-        <label class="task-wide"
-          >任务内容<textarea
-            id="task-content"
-            rows="6"
-            required
-            placeholder="填写 Codex 需要执行的任务"
-          ></textarea>
-        </label>
-        <label class="task-wide"
-          >执行目录<span class="task-path-row"
-            ><textarea
-              id="task-cwd"
-              required
-              rows="3"
-              placeholder="每行一个完整路径；第一行作为工作目录"
-            ></textarea><button id="task-pick-cwd" type="button">选择目录</button></span
-          ></label
-        >
-        <p class="small task-wide task-hint" id="task-default-hint"></p>
-        <p id="task-error" class="task-wide task-error" role="alert"></p>
-        <div class="task-dialog-actions task-wide">
-          <button type="button" data-close="task-dialog">取消</button
-          ><button id="task-save" type="submit" class="primary">
-            添加任务
-          </button>
-        </div>
-      </form>
-    </dialog>
-    <dialog
-      id="task-settings-dialog"
-      class="task-dialog"
-      aria-labelledby="task-settings-title"
-    >
-      <div class="task-dialog-head">
-        <h2 id="task-settings-title">预设任务设置</h2>
-        <button
-          type="button"
-          data-close="task-settings-dialog"
-          aria-label="关闭"
-        >
-          ×
-        </button>
-      </div>
-      <form id="task-settings-form" class="task-form">
-        <label class="task-wide"
-          >默认文档目录<span class="task-path-row"
-            ><input
-              id="task-directory"
-              placeholder="留空恢复默认的用户应用数据目录"
-            /><button id="task-pick-directory" type="button">
-              选择目录
-            </button></span
-          ></label
-        >
-        <div class="task-wide">
-          <div class="task-model-picker-head">
-            <span>其他模型</span
-            ><button id="task-models-refresh" type="button">重新检测</button>
-          </div>
-          <div
-            id="task-model-tags"
-            class="task-model-tags"
-            role="group"
-            aria-label="其他模型"
-          ></div>
-          <p
-            id="task-model-detection"
-            class="small task-hint"
-            role="status"
-          ></p>
-        </div>
-        <p class="small task-wide task-hint">
-          保留 GPT-6 Astra 和 GPT-6.1
-          Sol。执行前核对本机模型及推理强度，不支持的组合会显示失败原因。
-        </p>
-        <p
-          id="task-settings-error"
-          class="task-wide task-error"
-          role="alert"
-        ></p>
-        <div class="task-dialog-actions task-wide">
-          <button type="button" data-close="task-settings-dialog">取消</button
-          ><button id="task-settings-save" type="submit" class="primary">
-            保存设置
-          </button>
-        </div>
-      </form>
-    </dialog>
-    <dialog
-      id="task-detail-dialog"
-      class="task-dialog"
-      aria-labelledby="task-detail-title"
-    >
-      <div class="task-dialog-head">
-        <div class="task-detail-heading">
-          <h2 id="task-detail-title">任务详情</h2>
-          <span
-            id="task-detail-status"
-            class="task-status task-detail-status"
-            role="status"
-          ></span>
-        </div>
-        <button type="button" data-close="task-detail-dialog" aria-label="关闭">
-          ×
-        </button>
-      </div>
-      <p id="task-detail-meta" class="small task-detail-meta"></p>
-      <div id="task-detail-directory" class="small task-directory" hidden>
-        <span class="task-directory-path"
-          >执行目录：<span id="task-detail-cwd"></span><select id="task-detail-directory-select" aria-label="选择执行目录" hidden></select
-        ></span>
-        <span class="task-path-action"
-          ><button
-            id="task-copy-cwd"
-            type="button"
-            aria-label="复制路径"
-            aria-describedby="task-copy-tooltip"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="9" y="9" width="12" height="12" rx="2" />
-              <path d="M15 5V3H3v12h2" />
-            </svg></button
-          ><span id="task-copy-tooltip" class="task-path-tooltip" role="tooltip"
-            >复制路径</span
-          ></span
-        >
-        <span class="task-path-action"
-          ><button
-            id="task-open-cwd"
-            type="button"
-            aria-label="打开目录"
-            aria-describedby="task-open-tooltip"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 7h18l-3 14H3z"
-              />
-            </svg></button
-          ><span id="task-open-tooltip" class="task-path-tooltip" role="tooltip"
-            >打开目录</span
-          ></span
-        >
-      </div>
-      <p id="task-detail-files" class="small task-detail-meta"></p>
-      <p id="task-path-feedback" class="task-error" role="status"></p>
-      <p id="task-detail-progress" role="status" hidden></p>
-      <h3 class="task-text-heading">
-        任务内容<span class="task-path-action"
-          ><button
-            id="task-copy-content"
-            type="button"
-            aria-label="复制任务内容"
-            aria-describedby="task-copy-content-tooltip"
-            disabled
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="9" y="9" width="12" height="12" rx="2" />
-              <path d="M15 5V3H3v12h2" />
-            </svg></button
-          ><span
-            id="task-copy-content-tooltip"
-            class="task-path-tooltip"
-            role="tooltip"
-            >复制任务内容</span
-          ></span
-        ><span
-          id="task-copy-content-feedback"
-          class="task-copy-feedback"
-          role="status"
-        ></span>
-      </h3>
-      <pre id="task-detail-content"></pre>
-      <h3 class="task-text-heading">
-        执行结果<span class="task-path-action"
-          ><button
-            id="task-copy-result"
-            type="button"
-            aria-label="复制执行结果"
-            aria-describedby="task-copy-result-tooltip"
-            disabled
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <rect x="9" y="9" width="12" height="12" rx="2" />
-              <path d="M15 5V3H3v12h2" />
-            </svg></button
-          ><span
-            id="task-copy-result-tooltip"
-            class="task-path-tooltip"
-            role="tooltip"
-            >复制执行结果</span
-          ></span
-        ><span
-          id="task-copy-result-feedback"
-          class="task-copy-feedback"
-          role="status"
-        ></span>
-      </h3>
-      <pre id="task-detail-result">等待执行</pre>
-    </dialog>
     <div id="chart-tooltip" class="chart-tooltip" role="tooltip" hidden>
       <time id="tooltip-time"></time><span id="tooltip-statistics"></span>
     </div>
