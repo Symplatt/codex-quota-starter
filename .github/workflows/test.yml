@@ -1,4 +1,4 @@
-name: Windows tests
+name: Windows quality checks
 on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
@@ -9,11 +9,17 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-      - run: python -X utf8 -m unittest discover -v
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m ruff check .
+      - run: python -m ruff format --check .
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
-      - run: node --test test_ui.cjs
-      - run: node --test test_tasks_ui.cjs
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - run: python -X utf8 -m unittest discover -v
+      - run: npm run check
       - run: python -X utf8 build_release.py

@@ -2,77 +2,6 @@
 (() => {
   "use strict";
   const el = (id) => document.getElementById(id);
-  const gap = () =>
-    parseFloat(
-      getComputedStyle(document.documentElement).getPropertyValue("--card-gap"),
-    ) || 20;
-  function jumpTo(id) {
-    const maximum = Math.max(
-      0,
-      document.documentElement.scrollHeight - window.innerHeight,
-    );
-    const requested =
-      id === "schedule-panel"
-        ? 0
-        : el(id).getBoundingClientRect().top + window.scrollY - gap();
-    window.scrollTo({
-      top: Math.max(0, Math.min(requested, maximum)),
-      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
-        ? "auto"
-        : "smooth",
-    });
-  }
-  const nodes = [...document.querySelectorAll(".page-nodes button")];
-  const targets = nodes.map((button) => button.dataset.target);
-  nodes.forEach((button) =>
-    button.addEventListener("click", () => jumpTo(button.dataset.target)),
-  );
-  for (const [id, target] of [
-    ["quota-chart-jump", "quota-chart-panel"],
-    ["tasks-jump", "tasks-panel"],
-    ["activity-jump", "activity-panel"],
-    ["settings-jump", "settings-panel"],
-  ])
-    el(id)?.addEventListener("click", () => jumpTo(target));
-
-  function trackScroll() {
-    document.body.classList.toggle("page-scrolled", window.scrollY > 0);
-    const tops = targets.map(
-      (id) => el(id).getBoundingClientRect().top + window.scrollY - gap(),
-    );
-    let index = 0;
-    tops.forEach((top, i) => {
-      if (window.scrollY >= top - 2) index = i;
-    });
-    if (
-      window.scrollY > 0 &&
-      window.scrollY + window.innerHeight >=
-        document.documentElement.scrollHeight - 2
-    )
-      index = targets.length - 1;
-    const fraction =
-      index < tops.length - 1
-        ? Math.max(
-            0,
-            Math.min(
-              1,
-              (window.scrollY - tops[index]) / (tops[index + 1] - tops[index]),
-            ),
-          )
-        : 0;
-    nodes.forEach((node, i) => {
-      if (i === index) node.setAttribute("aria-current", "location");
-      else node.removeAttribute("aria-current");
-      node.dataset.passed = String(i < index);
-    });
-    el("node-progress").style.height =
-      ((index + fraction) / (tops.length - 1)) * 100 + "%";
-  }
-  window.addEventListener("scroll", trackScroll, { passive: true });
-  window.addEventListener("resize", trackScroll);
-  window.addEventListener("load", trackScroll);
-  trackScroll();
-
   if (!el("tasks-panel")) return;
 
   const labels = {
@@ -84,8 +13,7 @@
   };
   const defaults = ["gpt-6-astra", "gpt-6.1-sol"];
   const modelName = (model) =>
-    ({ "gpt-6-astra": "GPT-6 Astra", "gpt-6.1-sol": "GPT-6.1 Sol" })[model] ||
-    model;
+    ({ "gpt-6-astra": "GPT-6 Astra", "gpt-6.1-sol": "GPT-6.1 Sol" })[model] || model;
   let settings = { directory: "", models: defaults },
     listBusy = false,
     signature = "",
@@ -112,7 +40,14 @@
         }).format(new Date(at * 1000))
       : "—";
   const localTime = (at) => stamp(at).replace(" ", "T");
-  const directories = () => [...new Set(el("task-cwd").value.split(/\r?\n/).map(p => p.trim()).filter(Boolean))];
+  const directories = () => [
+    ...new Set(
+      el("task-cwd")
+        .value.split(/\r?\n/)
+        .map((p) => p.trim())
+        .filter(Boolean),
+    ),
+  ];
 
   async function request(route, body, timeout = 25000) {
     const controller = new AbortController(),
@@ -161,12 +96,8 @@
   function renderTasks(data) {
     const tasks = data.tasks || [];
     settings = data.settings || settings;
-    const waiting =
-      data.counts?.waiting ??
-      tasks.filter((t) => t.status === "waiting").length;
-    const running =
-      data.counts?.running ??
-      tasks.filter((t) => t.status === "running").length;
+    const waiting = data.counts?.waiting ?? tasks.filter((t) => t.status === "waiting").length;
+    const running = data.counts?.running ?? tasks.filter((t) => t.status === "running").length;
     el("task-count").textContent = `${waiting} 个等待 · ${running} 个执行中`;
     const nextSignature = JSON.stringify(tasks);
     if (nextSignature === signature) return;
@@ -176,29 +107,19 @@
         info = make("div");
       info.append(make("div", task.title, "task-name"));
       info.title = task.path;
-      const model = make(
-        "div",
-        `${modelName(task.model)} · ${task.effort}`,
-        "task-model",
-      );
+      const model = make("div", `${modelName(task.model)} · ${task.effort}`, "task-model");
       const plan = make(
         "div",
         task.mode === "quota" ? "五小时额度回满后" : stamp(task.runAt),
         "task-plan",
       );
-      const state = make(
-        "span",
-        labels[task.status] || task.status,
-        "task-status",
-      );
+      const state = make("span", labels[task.status] || task.status, "task-status");
       state.dataset.state = task.status;
       state.title = task.progress || state.textContent;
       state.setAttribute(
         "aria-label",
         state.textContent +
-          (task.progress && task.progress !== state.textContent
-            ? "：" + task.progress
-            : ""),
+          (task.progress && task.progress !== state.textContent ? "：" + task.progress : ""),
       );
       const actions = make("div", undefined, "task-row-actions"),
         detail = make("button", "详情", "task-detail-button");
@@ -211,10 +132,7 @@
         actions.append(edit);
       }
       if (task.status === "waiting" || task.status === "running") {
-        const cancel = make(
-          "button",
-          task.status === "running" ? "中断" : "取消",
-        );
+        const cancel = make("button", task.status === "running" ? "中断" : "取消");
         cancel.type = "button";
         cancel.disabled = !!task.cancelRequested;
         cancel.addEventListener("click", async () => {
@@ -261,10 +179,9 @@
       row.append(info, model, plan, state, actions);
       return row;
     });
-    if (!rows.length)
-      rows.push(make("p", "尚无预设任务，点击“新建任务”添加。", "task-empty"));
+    if (!rows.length) rows.push(make("p", "尚无预设任务，点击“新建任务”添加。", "task-empty"));
     el("task-list").replaceChildren(...rows);
-    trackScroll();
+    QuotaNavigation.refresh();
   }
 
   async function refreshTasks() {
@@ -282,8 +199,7 @@
       el("task-sync").textContent = "任务状态每 2 秒更新";
       if (detailId && el("task-detail-dialog").open) await refreshDetail();
     } catch (error) {
-      el("task-sync").textContent =
-        "任务状态暂未更新，正在重试；以上为上次记录。";
+      el("task-sync").textContent = "任务状态暂未更新，正在重试；以上为上次记录。";
     } finally {
       clearTimeout(timer);
       listBusy = false;
@@ -333,8 +249,7 @@
   function editControls() {
     el("task-dialog-title").textContent = editing ? "修改预设任务" : "新建预设任务";
     el("task-save").textContent = editing ? "保存修改" : "添加任务";
-    for (const id of ["task-source", "task-path", "task-pick-file"])
-      el(id).disabled = editing;
+    for (const id of ["task-source", "task-path", "task-pick-file"]) el(id).disabled = editing;
   }
   async function openEdit(id) {
     if (saving) return;
@@ -350,13 +265,21 @@
       sourceChanged();
       el("task-source").value = "snapshot";
       updateModels(task.model);
-      for (const [field, value] of Object.entries({ title: task.title, model: task.model,
-        effort: task.effort, mode: task.mode, time: task.runAt ? localTime(task.runAt) : "",
-        path: task.path, cwd: (task.directories || [task.cwd]).join("\n"), content: task.content }))
+      for (const [field, value] of Object.entries({
+        title: task.title,
+        model: task.model,
+        effort: task.effort,
+        mode: task.mode,
+        time: task.runAt ? localTime(task.runAt) : "",
+        path: task.path,
+        cwd: (task.directories || [task.cwd]).join("\n"),
+        content: task.content,
+      }))
         el("task-" + field).value = value;
       el("task-time-field").hidden = task.mode !== "time";
       el("task-time").required = task.mode === "time";
-      el("task-default-hint").textContent = "修改保存在任务内容中，原 MD 文档保持原样。任务开始后不能修改。";
+      el("task-default-hint").textContent =
+        "修改保存在任务内容中，原 MD 文档保持原样。任务开始后不能修改。";
       el("task-error").textContent = "";
       el("task-dialog").showModal();
     } catch (error) {
@@ -388,17 +311,14 @@
     ["task-pick-directory", "task-directory", "directory"],
   ])
     el(button).addEventListener("click", async () => {
-      const feedback =
-        button === "task-pick-directory" ? "task-settings-error" : "task-error";
+      const feedback = button === "task-pick-directory" ? "task-settings-error" : "task-error";
       el(button).disabled = true;
       el(feedback).textContent = "";
       try {
         const data = await request(
           "pick",
           {
-            kind:
-              kind ||
-              (el("task-source").value === "existing" ? "open" : "save"),
+            kind: kind || (el("task-source").value === "existing" ? "open" : "save"),
           },
           190000,
         );
@@ -406,8 +326,7 @@
           el(input).value = [...new Set([...directories(), ...data.paths])].join("\n");
         } else if (data.path) {
           el(input).value = data.path;
-          if (input === "task-path" && el("task-source").value === "existing")
-            await readDocument();
+          if (input === "task-path" && el("task-source").value === "existing") await readDocument();
         }
       } catch (error) {
         el(feedback).textContent = error.message;
@@ -424,15 +343,13 @@
     el("task-error").textContent = "";
     try {
       const mode = el("task-mode").value;
-      if (!el("task-cwd").value.trim()) throw Error("请选择执行目录，任务内容中的路径不会自动成为可写目录");
+      if (!el("task-cwd").value.trim())
+        throw Error("请选择执行目录，任务内容中的路径不会自动成为可写目录");
       const body = {
         id: taskId,
         title: el("task-title").value,
         mode,
-        runAt:
-          mode === "time"
-            ? new Date(el("task-time").value + "+08:00").getTime() / 1000
-            : null,
+        runAt: mode === "time" ? new Date(el("task-time").value + "+08:00").getTime() / 1000 : null,
         model: el("task-model").value,
         effort: el("task-effort").value,
         source: el("task-source").value,
@@ -462,9 +379,7 @@
     el("task-model-detection").textContent = "正在检测本机 Codex 模型…";
     try {
       const data = await request("models", { force }, 45000);
-      const options = (data.models || []).filter(
-        (m) => !defaults.includes(m.model),
-      );
+      const options = (data.models || []).filter((m) => !defaults.includes(m.model));
       const tags = options.map((model) => {
         const label = make("label", undefined, "task-model-tag");
         const input = make("input");
@@ -484,8 +399,7 @@
         ? "已检测，可多选。"
         : "本机未返回其他模型。";
     } catch (error) {
-      el("task-model-detection").textContent =
-        "检测失败：" + error.message + "；可点击重新检测。";
+      el("task-model-detection").textContent = "检测失败：" + error.message + "；可点击重新检测。";
     } finally {
       detectingModels = false;
       el("task-models-refresh").disabled = false;
@@ -494,9 +408,7 @@
   el("task-models-refresh").addEventListener("click", () => detectModels(true));
   el("task-settings-open").addEventListener("click", () => {
     el("task-directory").value = settings.directory;
-    selectedModels = new Set(
-      settings.models.filter((m) => !defaults.includes(m)),
-    );
+    selectedModels = new Set(settings.models.filter((m) => !defaults.includes(m)));
     el("task-model-tags").replaceChildren();
     el("task-settings-error").textContent = "";
     el("task-settings-dialog").showModal();
@@ -557,7 +469,13 @@
     // A polling refresh must not replace the text nodes backing a mouse selection.
     // Defer changed text until the selection is cleared; other details keep updating.
     const selection = document.getSelection?.();
-    if (selection && !selection.isCollapsed && selection.rangeCount && selection.getRangeAt(0).intersectsNode(node)) return;
+    if (
+      selection &&
+      !selection.isCollapsed &&
+      selection.rangeCount &&
+      selection.getRangeAt(0).intersectsNode(node)
+    )
+      return;
     node.textContent = text;
   }
 
@@ -572,11 +490,13 @@
     const directorySelect = el("task-detail-directory-select");
     const selected = folders.includes(detailCwd) ? detailCwd : folders[0] || "";
     if (JSON.stringify(folders) !== JSON.stringify(detailDirectories)) {
-      directorySelect.replaceChildren(...folders.map(path => {
-        const option = make("option", path);
-        option.value = path;
-        return option;
-      }));
+      directorySelect.replaceChildren(
+        ...folders.map((path) => {
+          const option = make("option", path);
+          option.value = path;
+          return option;
+        }),
+      );
       detailDirectories = folders;
     }
     directorySelect.value = selected;
@@ -585,18 +505,23 @@
     detailCwd = selected;
     el("task-detail-directory").hidden = !detailCwd;
     detailTextContent("task-detail-cwd", detailCwd);
-    detailTextContent("task-detail-files",
+    detailTextContent(
+      "task-detail-files",
       `任务文档：${shortTaskPath(task.path, task.cwd)}` +
-      (task.resultPath ? `\n结果文档：${shortTaskPath(task.resultPath, task.cwd)}` : "") +
-      (task.startedAt ? `\n开始时间：${stamp(task.startedAt)}` : "") +
-      (task.finishedAt ? `\n结束时间：${stamp(task.finishedAt)}` : ""));
-    el("task-detail-files").title = `任务文档：${task.path}` +
-      (task.resultPath ? `\n结果文档：${task.resultPath}` : "");
+        (task.resultPath ? `\n结果文档：${shortTaskPath(task.resultPath, task.cwd)}` : "") +
+        (task.startedAt ? `\n开始时间：${stamp(task.startedAt)}` : "") +
+        (task.finishedAt ? `\n结束时间：${stamp(task.finishedAt)}` : ""),
+    );
+    el("task-detail-files").title =
+      `任务文档：${task.path}` + (task.resultPath ? `\n结果文档：${task.resultPath}` : "");
     detailStatus(task.status);
     detailProgress(task.progress?.trim() === labels[task.status] ? "" : task.progress || "");
     detailText = { content: task.content || "", result: task.result || "" };
     detailTextContent("task-detail-content", detailText.content);
-    detailTextContent("task-detail-result", detailText.result || (task.status === "waiting" ? "等待执行" : "暂无回复"));
+    detailTextContent(
+      "task-detail-result",
+      detailText.result || (task.status === "waiting" ? "等待执行" : "暂无回复"),
+    );
     for (const key of ["content", "result"]) el("task-copy-" + key).disabled = !detailText[key];
   }
   async function openDetail(id) {
@@ -666,8 +591,10 @@
     const id = detailId;
     el("task-open-cwd").disabled = true;
     try {
-      await request("open-directory", { id, ...(detailDirectories.length > 1
-        ? { index: detailDirectories.indexOf(detailCwd) } : {}) });
+      await request("open-directory", {
+        id,
+        ...(detailDirectories.length > 1 ? { index: detailDirectories.indexOf(detailCwd) } : {}),
+      });
       if (detailId === id) el("task-path-feedback").textContent = "";
     } catch (error) {
       if (detailId === id) el("task-path-feedback").textContent = error.message;

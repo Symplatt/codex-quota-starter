@@ -1,0 +1,21 @@
+{
+  "name": "quota-starter-dev",
+  "private": true,
+  "description": "Development checks for Quota Starter; no runtime npm dependencies",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "lint": "eslint . --max-warnings=0",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "node --test test_ui.cjs test_tasks_ui.cjs",
+    "check": "npm run lint && npm run format:check && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "eslint": "10.16.0",
+    "globals": "17.14.0",
+    "prettier": "3.10.1"
+  }
+}

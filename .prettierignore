@@ -1,0 +1,14 @@
+dist/
+data/
+.venv/
+.ruff_cache/
+node_modules/
+*.md
+*.py
+*.ps1
+*.cmd
+*.toml
+*.txt
+test_fixtures/
+LICENSE
+favicon.svg

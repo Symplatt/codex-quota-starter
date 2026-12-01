@@ -1,25 +1,23 @@
 """Paused sampling and consolidated evidence regressions."""
+
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import unittest
-from unittest.mock import patch
+from pathlib import Path
 
-from core import Engine
-from test_quota import csrf_token
 import test_quota as fixtures
-from test_quota import FakeRPC, raw
+from test_quota import FakeRPC, csrf_token, raw
 
 
-@unittest.skipUnless(os.name == 'nt', 'Windows launchers')
+@unittest.skipUnless(os.name == "nt", "Windows launchers")
 class StartupTests(unittest.TestCase):
     def run_start(self, mode):
-        shell = shutil.which('powershell') or shutil.which('pwsh')
+        shell = shutil.which("powershell") or shutil.which("pwsh")
         self.assertIsNotNone(shell)
-        script = r'''
+        script = r"""
 $ErrorActionPreference = 'Stop'
 $global:mode = $env:QUOTA_TEST_MODE
 $global:calls = [System.Collections.Generic.List[string]]::new()
@@ -62,29 +60,48 @@ try {
     $message = $null
 } catch { $message = $_.Exception.Message }
 ConvertTo-Json -Compress -InputObject @{calls=@($global:calls.ToArray()); error=$message; reads=$global:reads}
-'''
+"""
         result = subprocess.run(
-            [shell, '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-            env={**os.environ, 'QUOTA_TEST_MODE': mode,
-                 'QUOTA_TEST_ROOT': str(Path(__file__).resolve().parent),
-                 'QUOTA_TEST_PYTHON': sys.executable},
-            capture_output=True, text=True, timeout=20)
+            [
+                shell,
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ],
+            env={
+                **os.environ,
+                "QUOTA_TEST_MODE": mode,
+                "QUOTA_TEST_ROOT": str(Path(__file__).resolve().parent),
+                "QUOTA_TEST_PYTHON": sys.executable,
+            },
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
     def test_start_selects_scheduler_without_changing_disabled_or_other_installations(self):
-        for mode, expected in [('managed', ['scheduled']), ('disabled', ['direct']),
-                               ('other', ['direct']), ('missing', ['direct']), ('running', [])]:
+        for mode, expected in [
+            ("managed", ["scheduled"]),
+            ("disabled", ["direct"]),
+            ("other", ["direct"]),
+            ("missing", ["direct"]),
+            ("running", []),
+        ]:
             with self.subTest(mode=mode):
                 result = self.run_start(mode)
-                self.assertIsNone(result['error'])
-                self.assertEqual(result['calls'], expected)
-                self.assertEqual(result['reads'], 1 if mode == 'running' else 2)
+                self.assertIsNone(result["error"])
+                self.assertEqual(result["calls"], expected)
+                self.assertEqual(result["reads"], 1 if mode == "running" else 2)
 
     def test_scheduler_failure_is_reported_without_unmanaged_fallback(self):
-        result = self.run_start('failure')
-        self.assertEqual(result['calls'], ['scheduled'])
-        self.assertEqual(result['error'], 'Scheduler refused startup')
+        result = self.run_start("failure")
+        self.assertEqual(result["calls"], ["scheduled"])
+        self.assertEqual(result["error"], "Scheduler refused startup")
 
 
 class PausedSamplingTests(unittest.TestCase):
@@ -131,18 +148,18 @@ class PausedSamplingTests(unittest.TestCase):
         self.assertEqual(e.next_poll, 160)
 
     def test_activity_keeps_unfinished_attempt_and_deduplicates_final_event(self):
-        attempt = self.store.claim('account', 'cycle:one', 100, {'reason': '计划到点'})
+        attempt = self.store.claim("account", "cycle:one", 100, {"reason": "计划到点"})
         for _ in range(55):
-            self.store.log('check', {}, 101)
+            self.store.log("check", {}, 101)
         rows = self.store.activity()
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]['detail']['status'], 'reserved')
-        self.store.log('trigger', {'attempt': attempt, 'status': 'completed', 'evidence': '真实结果'}, 102)
+        self.assertEqual(rows[0]["detail"]["status"], "reserved")
+        self.store.log(
+            "trigger", {"attempt": attempt, "status": "completed", "evidence": "真实结果"}, 102
+        )
         rows = self.store.activity()
         self.assertEqual(len(rows), 1)
-        self.assertEqual(rows[0]['detail']['evidence'], '真实结果')
-
-
+        self.assertEqual(rows[0]["detail"]["evidence"], "真实结果")
 
 
 class SettingsHTTPTests(unittest.TestCase):
@@ -150,17 +167,30 @@ class SettingsHTTPTests(unittest.TestCase):
     tearDownClass = classmethod(fixtures.HTTPTests.tearDownClass.__func__)
     setUp = fixtures.HTTPTests.setUp
     request = fixtures.HTTPTests.request
+
     def test_setting_requires_boolean_and_persists_and_favicon_is_served(self):
-        _, page = self.request('GET', '/')
-        import re
+        _, page = self.request("GET", "/")
         token = csrf_token(page)
-        headers = {'Origin': 'http://127.0.0.1:18769', 'X-Quota-Token': token, 'Content-Type': 'application/json'}
+        headers = {
+            "Origin": "http://127.0.0.1:18769",
+            "X-Quota-Token": token,
+            "Content-Type": "application/json",
+        }
         for enabled in (True, False):
-            code, _ = self.request('POST', '/api/settings/poll-while-paused', headers, json.dumps({'enabled': enabled}))
+            code, _ = self.request(
+                "POST", "/api/settings/poll-while-paused", headers, json.dumps({"enabled": enabled})
+            )
             self.assertEqual(code, 200)
-            self.assertEqual(self.engine.store.get('pollWhilePaused'), enabled)
-        self.assertEqual(self.request('POST', '/api/settings/poll-while-paused', headers, '{"enabled":"false"}')[0], 400)
-        self.assertEqual(self.request('POST', '/api/settings/poll-while-paused', body='{"enabled":true}')[0], 403)
-        code, icon = self.request('GET', '/favicon.svg')
+            self.assertEqual(self.engine.store.get("pollWhilePaused"), enabled)
+        self.assertEqual(
+            self.request("POST", "/api/settings/poll-while-paused", headers, '{"enabled":"false"}')[
+                0
+            ],
+            400,
+        )
+        self.assertEqual(
+            self.request("POST", "/api/settings/poll-while-paused", body='{"enabled":true}')[0], 403
+        )
+        code, icon = self.request("GET", "/favicon.svg")
         self.assertEqual(code, 200)
-        self.assertIn('<svg', icon)
+        self.assertIn("<svg", icon)

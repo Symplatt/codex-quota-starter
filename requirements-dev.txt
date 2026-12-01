@@ -1,0 +1,2 @@
+# Development only; the installed application uses Python's standard library.
+ruff==0.17.6

@@ -9,16 +9,15 @@ if ($LASTEXITCODE -ne 0) { throw 'Python 3.11+ is required.' }
 if (-not (Get-Command codex -ErrorAction SilentlyContinue)) { throw 'Install official Codex CLI first: npm install -g @openai/codex' }
 $oldTask = Get-ScheduledTask -TaskName 'QuotaStarter-WorkCodex' -ErrorAction SilentlyContinue
 $preserveDisabled = $oldTask -and (-not $oldTask.Settings.Enabled)
-$files = @('windows_settings.py','Autostart-Control.ps1','app.py','core.py','rpc.py','supervisor.py','diagnose.py','ui.html','Start.ps1','Start.cmd','Stop.ps1','Install-Autostart.ps1','Install-Autostart.cmd','Uninstall-Autostart.ps1','Uninstall.ps1','README.md','MECHANISM.md','VALIDATION.md','CHANGELOG.md','requirements.txt','LICENSE')
-$files = @('AGENTS.md','help.html','favicon.svg','version.py') + $files
-$files = @('tasks.py','tasks.js','schedule_queue.py') + $files
-foreach ($file in $files) {
-    $from = Join-Path $source $file
-    if (-not (Test-Path -LiteralPath $from)) { throw "Missing release file: $file" }
-}
+$files = @(& $python -X utf8 (Join-Path $source 'release_manifest.py') --install)
+if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw 'Could not validate release installation files.' }
 if (Test-Path -LiteralPath (Join-Path $destination 'Stop.ps1')) { & (Join-Path $destination 'Stop.ps1') }
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
-foreach ($file in $files) { Copy-Item -LiteralPath (Join-Path $source $file) -Destination (Join-Path $destination $file) -Force }
+foreach ($file in $files) {
+    $targetFile = Join-Path $destination $file
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $targetFile) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $source $file) -Destination $targetFile -Force
+}
 # Reproducible ZIPs reuse timestamps. Equal-sized modules can otherwise load stale
 # bytecode from an earlier release, so rebuild only the allowlisted Python files.
 $pythonSources = @($files | Where-Object { $_ -like '*.py' } | ForEach-Object { Join-Path $destination $_ })
