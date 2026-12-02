@@ -1004,6 +1004,12 @@ function renderChart() {
       }),
     );
   }
+  const remainingLabel = (at, value) => {
+    if (!planning) return "剩余 " + value + "%";
+    const reference = Math.max(0, Math.min(100, ((end - at) / duration) * 100));
+    const difference = Number((reference - value).toFixed(1));
+    return "剩余" + value + "% (" + (difference > 0 ? "+" : "") + difference + "%)";
+  };
   if (points.length) {
     svg.append(svgPart("path", { d: chartPath(points, x, y), class: "chart-line" }));
     const hit = svgPart("rect", {
@@ -1028,7 +1034,8 @@ function renderChart() {
             : delta > 0
               ? "恢复 " + delta.toFixed(0) + " 个百分点"
               : "无变化";
-      const statistics = "剩余 " + point.value + "% " + change;
+      const statistics =
+        remainingLabel(point.sampledAt, point.value) + (planning ? "" : " " + change);
       const bounds = svg.getBoundingClientRect();
       hit.setAttribute("aria-label", time(point.sampledAt) + " " + statistics);
       showChartTooltip(
@@ -1113,7 +1120,7 @@ function renderChart() {
     const addMagnet = (at, value, sampleTime, kind) => {
       const cx = x(at),
         cy = y(value);
-      const label = "剩余 " + value + "%";
+      const label = remainingLabel(sampleTime, value);
       const hit = svgPart("circle", {
         cx,
         cy,

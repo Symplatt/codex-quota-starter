@@ -1343,3 +1343,55 @@ test("title responds only at its two click thresholds", async () => {
   assert.equal(p.e("title-bubble").hidden, true);
   p.run("clearTimeout(titleBubbleTimer)");
 });
+
+test("planning sample and endpoint tooltips show reference minus remaining at the sample time", async () => {
+  for (const weekly of [false, true]) {
+    for (const [ratio, value, expected] of [
+      [0.2, 60, "+20"],
+      [0.4, 80, "-20"],
+      [0.2, 80, "0"],
+      [0.201, 80, "-0.1"],
+    ]) {
+      const p = setup(),
+        s = status(),
+        duration = weekly ? 604800 : 18000;
+      const start = 1796000000,
+        sampledAt = start + duration * ratio;
+      s.current.weeklyResetAt = start + duration;
+      p.c.Date.now = () => (sampledAt + 30) * 1000;
+      s.current[weekly ? "secondary" : "primary"] = {
+        usedPercent: 100 - value,
+        resetsAt: start + duration,
+      };
+      s.quotaHistory = [
+        {
+          minute: Math.floor(sampledAt / 60) * 60,
+          checkedAt: sampledAt,
+          [weekly ? "secondaryRemaining" : "primaryRemaining"]: value,
+        },
+      ];
+      await p.respond(s);
+      p.e("chart-mode").value = "plan";
+      p.e("chart-quota").value = weekly ? "secondaryRemaining" : "primaryRemaining";
+      p.run("globalThis.window={innerWidth:1200,innerHeight:900}; fitChartCard = () => {};");
+      const svg = p.e("quota-chart-svg"),
+        tip = p.e("chart-tooltip");
+      svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 960, height: 180 });
+      tip.getBoundingClientRect = () => ({ width: 200, height: 60 });
+      tip.style = {};
+      p.run("renderChart()");
+      const sample = svg.children.find((n) => n.attributes.class === "chart-hit");
+      sample.events.focus();
+      assert.equal(p.e("tooltip-statistics").textContent, `剩余${value}% (${expected}%)`);
+      const endpoint = svg.children.find((n) => n.attributes.class === "chart-hit chart-end-hit");
+      endpoint.events.focus();
+      assert.equal(p.e("tooltip-statistics").textContent, `剩余${value}% (${expected}%)`);
+      svg.children.find((n) => n.attributes.class === "chart-hit chart-start-hit").events.focus();
+      assert.equal(p.e("tooltip-statistics").textContent, "剩余100% (0%)");
+      p.e("chart-mode").value = "history";
+      p.run("renderChart()");
+      svg.children.find((n) => n.attributes.class === "chart-hit").events.focus();
+      assert.equal(p.e("tooltip-statistics").textContent, `剩余 ${value}% 无连续检测，变化未知`);
+    }
+  }
+});
