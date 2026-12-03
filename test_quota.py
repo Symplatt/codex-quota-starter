@@ -539,6 +539,36 @@ class HTTPTests(unittest.TestCase):
         c.close()
         return result
 
+    def test_statistics_routes_validate_session_and_import_atomically(self):
+        store = self.engine.store
+        store.set("current", {"account": "statistics-route-test"})
+        now = int(store.clock() // 60) * 60 - 60
+        store.sample("statistics-route-test", {"primary": {"usedPercent": 25}}, now)
+        _, page = self.request("GET", "/")
+        headers = {"Origin": "http://127.0.0.1:18769", "X-Quota-Token": csrf_token(page)}
+        code, content = self.request("GET", "/api/statistics/export")
+        self.assertEqual(code, 200)
+        data = json.loads(content)
+        data["samples"][0]["primaryRemaining"] = 44
+        body = json.dumps(data)
+        self.assertEqual(self.request("POST", "/api/statistics/import", body=body)[0], 403)
+        self.assertEqual(self.request("POST", "/api/statistics/import", headers, body)[0], 200)
+        self.assertEqual(store.quota_history()[0]["primaryRemaining"], 44)
+        self.assertEqual(self.request("POST", "/api/statistics/import", headers, "null")[0], 400)
+        self.assertEqual(self.request("POST", "/api/statistics/import", headers, "{")[0], 400)
+        fills = {
+            "account": data["account"],
+            "fills": [
+                {"key": "primaryRemaining", "planning": False, "start": now - 120, "end": now}
+            ],
+        }
+        self.assertEqual(
+            self.request("POST", "/api/statistics/fill", headers, json.dumps(fills))[0], 200
+        )
+        from quota_statistics import Statistics
+
+        self.assertEqual(len(Statistics(store).fills()), 1)
+
     def test_open_installation_uses_backend_directory_and_requires_session(self):
         from app import ROOT
 

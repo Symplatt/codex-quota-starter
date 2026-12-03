@@ -274,14 +274,39 @@
             <button type="button" class="panel-jump" id="quota-chart-jump">额度统计</button>
           </h2>
           <div class="chart-options">
-            <select id="chart-quota" aria-label="统计目标">
-              <option value="primaryRemaining">五小时额度</option>
-              <option value="secondaryRemaining">周额度</option>
-            </select>
-            <select id="chart-mode" aria-label="统计方式">
-              <option value="history">历程统计</option>
-              <option value="plan">规划统计</option>
-            </select>
+            <div class="chart-select">
+              <select id="chart-quota" aria-label="统计目标">
+                <option value="primaryRemaining">五小时额度</option>
+                <option value="secondaryRemaining">周额度</option>
+              </select>
+            </div>
+            <div class="chart-select">
+              <select id="chart-mode" aria-label="统计方式">
+                <option value="history">历程统计</option>
+                <option value="plan">规划统计</option>
+              </select>
+            </div>
+            <div class="chart-tools">
+              <button
+                type="button"
+                id="chart-tools-toggle"
+                class="chart-tools-toggle"
+                aria-label="统计数据操作"
+                aria-expanded="false"
+                aria-controls="chart-tools-menu"
+              >
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="5" cy="12" r="1.6" />
+                  <circle cx="12" cy="12" r="1.6" />
+                  <circle cx="19" cy="12" r="1.6" />
+                </svg>
+              </button>
+              <div id="chart-tools-menu" class="chart-tools-menu" hidden>
+                <button type="button" id="chart-export">导出到剪贴板</button>
+                <button type="button" id="chart-import">从剪贴板导入</button>
+                <button type="button" id="chart-fill">缺失补全</button>
+              </div>
+            </div>
           </div>
         </div>
         <div class="quota-chart" id="quota-chart">

@@ -16,6 +16,7 @@ from pathlib import Path
 
 from core import Engine, Store
 from http_support import load_assets, read_json_object
+from quota_statistics import Statistics
 from schedule_queue import ScheduleQueue
 from task_api import handle_task_request
 from tasks import TaskScheduler
@@ -30,6 +31,7 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
     startup = startup or Autostart(ROOT)
     tasks = tasks or TaskScheduler(engine.store)
     schedule_queue = ScheduleQueue(engine)
+    statistics = Statistics(engine.store)
     assets = load_assets(ROOT)
     origin = f"http://127.0.0.1:{port}"
     page = (ROOT / "ui.html").read_text(encoding="utf-8").replace("__CSRF__", csrf)
@@ -86,6 +88,11 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                 return self.send(200, body, content_type)
             if self.path == "/api/tasks":
                 return self.send(200, tasks.snapshot())
+            if self.path == "/api/statistics/export":
+                try:
+                    return self.send(200, statistics.export())
+                except ValueError as exc:
+                    return self.send(400, {"error": str(exc)})
             if self.path == "/api/session":
                 if (
                     self.headers.get("X-Quota-Session") != "refresh"
@@ -132,6 +139,7 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                         "attempts": engine.store.recent("attempts", 10),
                         "triggers": engine.store.trigger_history(),
                         "quotaHistory": engine.store.quota_history(compact=True),
+                        "quotaFills": statistics.fills(),
                         "activity": engine.store.activity(),
                         "events": engine.store.recent("events", 30),
                     },
@@ -156,6 +164,16 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                     return self.send(400, {"error": str(exc)})
                 except (RuntimeError, subprocess.TimeoutExpired) as exc:
                     return self.send(409, {"error": str(exc)})
+            if self.path in ("/api/statistics/import", "/api/statistics/fill"):
+                try:
+                    body = self.read_object(8_000_000, "统计数据格式无效或超过 8 MB")
+                    return self.send(
+                        200, statistics.apply(body, fill_only=self.path.endswith("/fill"))
+                    )
+                except (ValueError, TypeError, UnicodeError) as exc:
+                    return self.send(400, {"error": str(exc)})
+                except sqlite3.Error:
+                    return self.send(503, {"error": "统计数据暂时无法保存，请稍后重试"})
             if self.path == "/api/installation/open":
                 # Resolve the backend's own directory; never accept a path from the browser.
                 try:

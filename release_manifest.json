@@ -24,6 +24,7 @@
     "http_support.py",
     "navigation.js",
     "quota_policy.py",
+    "quota_statistics.py",
     "release_manifest.json",
     "release_manifest.py",
     "requirements.txt",

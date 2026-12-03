@@ -44,6 +44,10 @@ class Store:
                     account TEXT NOT NULL, minute INTEGER NOT NULL, checked REAL NOT NULL,
                     primary_used REAL NOT NULL, secondary_used REAL,
                     PRIMARY KEY(account, minute));
+                CREATE TABLE IF NOT EXISTS quota_chart_fills (
+                    account TEXT NOT NULL, quota TEXT NOT NULL, planning INTEGER NOT NULL,
+                    start REAL NOT NULL, end REAL NOT NULL,
+                    PRIMARY KEY(account, quota, planning, start, end));
             """)
         self._archive_events()
 

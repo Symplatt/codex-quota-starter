@@ -1,0 +1,188 @@
+"""Portable seven-day statistics and explicit, chart-only gap interpolation."""
+
+import json
+import math
+
+FORMAT = "quota-starter-statistics"
+KEYS = ("primaryRemaining", "secondaryRemaining")
+WEEK = 7 * 86400
+
+
+def number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+class Statistics:
+    def __init__(self, store):
+        self.store = store
+
+    def account(self, db):
+        row = db.execute("SELECT value FROM state WHERE key='current'").fetchone()
+        current = json.loads(row[0]) if row else None
+        if not current or not current.get("account"):
+            raise ValueError("尚未检测到账户，无法操作额度统计")
+        return current["account"]
+
+    def fills(self):
+        with self.store.connect() as db:
+            try:
+                account = self.account(db)
+            except ValueError:
+                return []
+            return self._fills(db, account, self.store.clock())
+
+    def _fills(self, db, account, now):
+        rows = db.execute(
+            "SELECT quota,planning,start,end FROM quota_chart_fills "
+            "WHERE account=? AND end>? AND start<=? ORDER BY start,end",
+            (account, math.floor(now / 60) * 60 - WEEK, now),
+        )
+        return [
+            {
+                "key": r[0],
+                "planning": bool(r[1]),
+                "start": max(r[2], math.floor(now / 60) * 60 - WEEK),
+                "end": r[3],
+            }
+            for r in rows
+        ]
+
+    def export(self):
+        now = self.store.clock()
+        with self.store.connect() as db:
+            db.execute("BEGIN")
+            account = self.account(db)
+            rows = db.execute(
+                "SELECT minute,checked,primary_used,secondary_used FROM quota_samples "
+                "WHERE account=? AND minute>=? AND minute<=? ORDER BY minute",
+                (account, math.floor(now / 60) * 60 - WEEK, now),
+            )
+            samples = [
+                {
+                    "minute": r[0],
+                    "checkedAt": r[1],
+                    "primaryRemaining": 100 - r[2],
+                    "secondaryRemaining": None if r[3] is None else 100 - r[3],
+                }
+                for r in rows
+            ]
+            return dict(
+                format=FORMAT,
+                schemaVersion=1,
+                account=account,
+                exportedAt=now,
+                samples=samples,
+                fills=self._fills(db, account, now),
+            )
+
+    def validate_fills(self, fills, now):
+        if not isinstance(fills, list) or len(fills) > 20162:
+            raise ValueError("补全数据格式或数量无效")
+        valid = []
+        cutoff = math.floor(now / 60) * 60 - WEEK
+        for fill in fills:
+            if (
+                not isinstance(fill, dict)
+                or fill.get("key") not in KEYS
+                or type(fill.get("planning")) is not bool
+                or not number(fill.get("start"))
+                or not number(fill.get("end"))
+                or not 0 <= fill["start"] < fill["end"] <= now
+                or fill["end"] - fill["start"] > WEEK
+            ):
+                raise ValueError("补全区间无效")
+            if fill["end"] > cutoff:
+                valid.append((fill["key"], int(fill["planning"]), fill["start"], fill["end"]))
+        return valid
+
+    def write_fills(self, db, account, fills, now):
+        db.execute("DELETE FROM quota_chart_fills WHERE end<?", (now - WEEK - 60,))
+        # Coalesce overlapping ranges so repeated clicks never grow an unbounded ledger.
+        for key, planning, start, end in fills:
+            overlaps = db.execute(
+                "SELECT start,end FROM quota_chart_fills WHERE account=? AND quota=? "
+                "AND planning=? AND start<=? AND end>=?",
+                (account, key, planning, end, start),
+            ).fetchall()
+            if overlaps:
+                start = min(start, *(r[0] for r in overlaps))
+                end = max(end, *(r[1] for r in overlaps))
+                db.execute(
+                    "DELETE FROM quota_chart_fills WHERE account=? AND quota=? "
+                    "AND planning=? AND start<=? AND end>=?",
+                    (account, key, planning, end, start),
+                )
+            db.execute(
+                "INSERT OR REPLACE INTO quota_chart_fills VALUES (?,?,?,?,?)",
+                (account, key, planning, start, end),
+            )
+
+    def apply(self, body, *, fill_only=False):
+        now = self.store.clock()
+        cutoff = math.floor(now / 60) * 60 - WEEK
+        if not isinstance(body, dict):
+            raise ValueError("统计数据格式无效")
+        if not fill_only and (body.get("format") != FORMAT or body.get("schemaVersion") != 1):
+            raise ValueError("请导入本软件导出的额度统计数据")
+        fills = self.validate_fills(body.get("fills", []), now)
+        samples = body.get("samples", []) if not fill_only else []
+        if not isinstance(samples, list) or len(samples) > 10081:
+            raise ValueError("统计采样格式或数量无效")
+        valid = {}
+        for point in samples:
+            if not isinstance(point, dict):
+                raise ValueError("统计采样格式无效")
+            minute, checked = point.get("minute"), point.get("checkedAt")
+            primary, secondary = (point.get(key) for key in KEYS)
+            if (
+                not number(minute)
+                or minute < 0
+                or minute % 60 != 0
+                or not number(checked)
+                or not minute <= checked < minute + 60
+                or checked > now
+                or not number(primary)
+                or not 0 <= primary <= 100
+                or secondary is not None
+                and (not number(secondary) or not 0 <= secondary <= 100)
+            ):
+                raise ValueError("统计采样的时间或额度无效")
+            if minute >= cutoff:
+                valid[minute] = (
+                    minute,
+                    checked,
+                    100 - primary,
+                    None if secondary is None else 100 - secondary,
+                )
+        with self.store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            account = self.account(db)
+            if body.get("account") != account:
+                raise ValueError("统计数据不属于当前账户，请切换到对应账户后导入")
+            db.executemany(
+                "INSERT INTO quota_samples VALUES (?,?,?,?,?) ON CONFLICT(account,minute) "
+                "DO UPDATE SET checked=excluded.checked,primary_used=excluded.primary_used,"
+                "secondary_used=excluded.secondary_used",
+                ((account, *point) for point in valid.values()),
+            )
+            self.write_fills(db, account, fills, now)
+            message = (
+                f"已补全 {len(fills)} 段缺失区域"
+                if fill_only
+                else f"已导入 {len(valid)} 条采样及 {len(fills)} 段补全数据"
+            )
+            db.execute(
+                "INSERT INTO events(time,kind,detail) VALUES (?,?,?)",
+                (
+                    now,
+                    "control",
+                    json.dumps(
+                        {
+                            "action": "statistics/fill" if fill_only else "statistics/import",
+                            "message": message,
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            )
+        return {"message": message}

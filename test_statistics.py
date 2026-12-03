@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core import BEIJING, Store, evidence, normalize
+from quota_statistics import Statistics
 from test_quota import raw
 
 
@@ -24,6 +25,91 @@ class StatisticsTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
+
+    def statistics_fixture(self):
+        self.store.set("current", {"account": "A"})
+        for offset in (120, 60, 0):
+            self.store.sample(
+                "A",
+                {"primary": {"usedPercent": 20}, "secondary": {"usedPercent": 40}},
+                self.now[0] - offset,
+            )
+        return Statistics(self.store)
+
+    def test_statistics_roundtrip_clipboard_wins_and_preserves_other_state(self):
+        stats = self.statistics_fixture()
+        before = self.store.get("current")
+        self.store.set("paused", True)
+        data = stats.export()
+        data["samples"][0]["primaryRemaining"] = 12
+        data["samples"][0]["secondaryRemaining"] = None
+        data["fills"] = [
+            {
+                "key": "primaryRemaining",
+                "planning": False,
+                "start": self.now[0] - 120,
+                "end": self.now[0],
+            }
+        ]
+        stats.apply(data)
+        restarted = Statistics(Store(self.path, clock=lambda: self.now[0]))
+        self.assertEqual(restarted.export()["samples"], data["samples"])
+        self.assertEqual(restarted.export()["fills"], data["fills"])
+        self.assertEqual(self.store.get("current"), before)
+        self.assertTrue(self.store.get("paused"))
+        self.assertEqual(len(self.store.quota_history()), 3)
+
+    def test_statistics_invalid_import_is_atomic_and_separates_accounts(self):
+        stats = self.statistics_fixture()
+        before = stats.export()
+        for invalid in (float("nan"), True, -1, 101):
+            data = stats.export()
+            data["samples"][0]["primaryRemaining"] = 12
+            data["samples"][-1]["primaryRemaining"] = invalid
+            with self.assertRaises(ValueError):
+                stats.apply(data)
+            self.assertEqual(stats.export(), before)
+        data = stats.export()
+        data["account"] = "B"
+        with self.assertRaises(ValueError):
+            stats.apply(data)
+        self.assertEqual(stats.export(), before)
+
+    def test_statistics_exports_full_week_and_skips_expired_imports(self):
+        stats = self.statistics_fixture()
+        self.store.sample("A", {"primary": {"usedPercent": 50}}, self.now[0] - 6 * 86400)
+        data = stats.export()
+        self.assertEqual(len(data["samples"]), 4)
+        self.assertEqual(len(self.store.quota_history(compact=True)), 3)
+        data["samples"].append(
+            {
+                "minute": self.now[0] - 8 * 86400,
+                "checkedAt": self.now[0] - 8 * 86400,
+                "primaryRemaining": 10,
+                "secondaryRemaining": None,
+            }
+        )
+        stats.apply(data)
+        self.assertEqual(len(stats.export()["samples"]), 4)
+
+    def test_fill_only_is_idempotent_and_keeps_real_samples(self):
+        stats = self.statistics_fixture()
+        before = stats.export()["samples"]
+        body = {
+            "account": "A",
+            "fills": [
+                {
+                    "key": "primaryRemaining",
+                    "planning": False,
+                    "start": self.now[0] - 120,
+                    "end": self.now[0],
+                }
+            ],
+        }
+        stats.apply(body, fill_only=True)
+        stats.apply(body, fill_only=True)
+        self.assertEqual(stats.export()["samples"], before)
+        self.assertEqual(stats.fills(), body["fills"])
 
     def test_retention_catches_up_and_only_removes_own_expired_months(self):
         for month in ("2025-01", "2026-07", "2026-08", "2026-09", "2026-10"):

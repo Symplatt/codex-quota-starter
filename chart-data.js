@@ -1,7 +1,7 @@
 /* Pure chart calculations, shared by the browser and regression tests. */
 (() => {
   "use strict";
-  function chartData(history, start, end, key, planning = false) {
+  function chartData(history, start, end, key, planning = false, fills = []) {
     // A 60-second wait plus detection time can skip a minute bucket.
     const primaryMaxInterval = 90;
     const weekly = key === "secondaryRemaining";
@@ -24,7 +24,37 @@
         : elapsed > 0 && elapsed <= primaryMaxInterval;
       point.delta = continuous ? point.value - previous.value : null;
     }
-    return points;
+    const result = [];
+    const ranges = fills.filter((fill) => fill.key === key && fill.planning === planning);
+    for (let i = 0; i < points.length; i++) {
+      const previous = points[i - 1],
+        point = points[i];
+      if (
+        previous &&
+        point.delta === null &&
+        ranges.some((fill) => fill.start <= previous.sampledAt && fill.end >= point.sampledAt)
+      ) {
+        // Synthetic values stay separate from measured samples and form an exact
+        // straight line, including both joins, instead of the normal smooth curve.
+        const steps = Math.max(2, Math.ceil((point.at - previous.at) / (weekly ? 3600 : 60)));
+        for (let step = 1; step < steps; step++) {
+          const ratio = step / steps;
+          const value = previous.value + (point.value - previous.value) * ratio;
+          result.push({
+            at: previous.at + (point.at - previous.at) * ratio,
+            sampledAt: previous.sampledAt + (point.sampledAt - previous.sampledAt) * ratio,
+            value,
+            delta: value - result.at(-1).value,
+            synthetic: true,
+            linear: true,
+          });
+        }
+        point.delta = point.value - result.at(-1).value;
+        point.linear = true;
+      }
+      result.push(point);
+    }
+    return result;
   }
   function chartScale(plotHeight) {
     return { low: 0, high: 100, step: plotHeight < 200 ? 20 : 10 };
@@ -38,8 +68,8 @@
       const a = points[i - 1],
         b = points[i],
         c = points[i + 1];
-      const before = a && b.delta !== null ? slope(a, b) : null,
-        after = c && c.delta !== null ? slope(b, c) : null;
+      const before = a && b.delta !== null && !b.linear ? slope(a, b) : null,
+        after = c && c.delta !== null && !c.linear ? slope(b, c) : null;
       if (before === null) return after || 0;
       if (after === null) return before;
       return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
@@ -51,6 +81,10 @@
       if (b.delta === null) {
         commands.push(`M${bx} ${y(b.value)}`);
         if (!points[i + 1] || points[i + 1].delta === null) commands.push("l0 0");
+        continue;
+      }
+      if (b.linear) {
+        commands.push(`L${bx} ${y(b.value)}`);
         continue;
       }
       const h = (b.at - a.at) / 3,

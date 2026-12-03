@@ -2,6 +2,63 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
+const charts = require("./chart-data.js");
+
+test("statistics gap fill interpolates exact straight lines and never extrapolates", () => {
+  for (const key of ["primaryRemaining", "secondaryRemaining"]) {
+    for (const planning of [false, true]) {
+      const interval = key === "primaryRemaining" ? 60 : 3600;
+      const history = [1, 2, 5, 6, 9].map((i) => ({
+        minute: i * interval,
+        checkedAt: i * interval + 5,
+        [key]: 100 - i * 5,
+      }));
+      const original = charts.chartData(history, 0, 12 * interval, key, planning);
+      const fills = original.flatMap((point, i) =>
+        i && point.delta === null
+          ? [{ key, planning, start: original[i - 1].sampledAt, end: point.sampledAt }]
+          : [],
+      );
+      const filled = charts.chartData(history, 0, 12 * interval, key, planning, fills);
+      assert.equal(filled.filter((p) => p.synthetic).length, 4);
+      assert.equal(filled.filter((p) => p.delta === null).length, 1);
+      assert.equal(filled[0].at, original[0].at);
+      assert.equal(filled.at(-1).at, original.at(-1).at);
+      for (const point of filled.filter((p) => p.synthetic)) {
+        const a = original.findLast((p) => p.at < point.at),
+          b = original.find((p) => p.at > point.at);
+        assert.ok(
+          Math.abs(
+            point.value - (a.value + ((b.value - a.value) * (point.at - a.at)) / (b.at - a.at)),
+          ) < 1e-9,
+        );
+      }
+      const path = charts.chartPath(
+        filled,
+        (x) => x,
+        (y) => y,
+      );
+      assert.equal((path.match(/L/g) || []).length, 6);
+      assert.deepEqual(
+        charts.chartData(history, 0, 12 * interval, key, !planning, fills),
+        charts.chartData(history, 0, 12 * interval, key, !planning),
+      );
+    }
+  }
+});
+
+test("imported real samples take precedence over interpolated gap values", () => {
+  const fills = [{ key: "primaryRemaining", planning: false, start: 0, end: 240 }];
+  const history = [0, 120, 240].map((minute) => ({
+    minute,
+    checkedAt: minute,
+    primaryRemaining: minute === 120 ? 10 : 80,
+  }));
+  const points = charts.chartData(history, 0, 240, "primaryRemaining", false, fills);
+  assert.equal(points.find((p) => p.at === 120).value, 10);
+  assert.equal(points.find((p) => p.at === 120).synthetic, undefined);
+  assert.equal(points.find((p) => p.at === 60).value, 45);
+});
 const source =
   fs.readFileSync(__dirname + "/chart-data.js", "utf8") +
   "\n" +
@@ -37,6 +94,7 @@ function setup(storage = {}, preferences = {}) {
       },
       showModal() {},
       close() {},
+      focus() {},
     };
   }
   const intervals = [];
@@ -83,6 +141,39 @@ function setup(storage = {}, preferences = {}) {
     storage,
   };
 }
+test("statistics clipboard operations use full export and report permission or format failures", async () => {
+  const t = setup();
+  t.c.navigator = {
+    clipboard: {
+      writeText: async (text) => {
+        t.c.copied = text;
+      },
+      readText: async () => "invalid",
+    },
+  };
+  t.c.fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      format: "quota-starter-statistics",
+      samples: [{ minute: 123 }],
+      fills: [],
+    }),
+  });
+  await t.run('manageChartData("export")');
+  assert.equal(JSON.parse(t.c.copied).samples[0].minute, 123);
+  assert.match(t.e("toast").textContent, /已导出 1 条采样/);
+  await t.run('manageChartData("import")');
+  assert.match(t.e("toast").textContent, /没有有效/);
+  t.c.navigator.clipboard.readText = async () => {
+    const e = new Error();
+    e.name = "NotAllowedError";
+    throw e;
+  };
+  await t.run('manageChartData("import")');
+  assert.match(t.e("toast").textContent, /访问被拒绝/);
+  assert.equal(t.e("chart-tools-toggle").disabled, false);
+});
+
 function status() {
   const at = Date.parse("2090-10-09T19:09:00+08:00") / 1000;
   return {
@@ -1392,6 +1483,70 @@ test("planning sample and endpoint tooltips show reference minus remaining at th
       p.run("renderChart()");
       svg.children.find((n) => n.attributes.class === "chart-hit").events.focus();
       assert.equal(p.e("tooltip-statistics").textContent, `剩余 ${value}% 无连续检测，变化未知`);
+    }
+  }
+});
+
+test("sample hover uses Euclidean screen distance across steep drops and SVG scaling", async () => {
+  for (const weekly of [false, true]) {
+    for (const planning of [false, true]) {
+      for (const [scaleX, scaleY] of [
+        [1, 1],
+        [0.5, 2],
+      ]) {
+        const p = setup(),
+          s = status(),
+          now = 1800000000;
+        const key = weekly ? "secondaryRemaining" : "primaryRemaining";
+        const interval = weekly ? 3600 : 60,
+          duration = weekly ? 604800 : 18000;
+        p.c.Date.now = () => now * 1000;
+        s.current.primary.resetsAt = now + 3600;
+        s.current.secondary = { usedPercent: 0, resetsAt: now + 3600 };
+        s.current.weeklyResetAt = now + 3600;
+        s.quotaHistory = [2, 1].map((offset, i) => ({
+          minute: now - interval * offset,
+          checkedAt: now - interval * offset,
+          [key]: i * 100,
+        }));
+        await p.respond(s);
+        p.e("chart-quota").value = key;
+        p.e("chart-mode").value = planning ? "plan" : "history";
+        p.run("globalThis.window={innerWidth:1200,innerHeight:900}; fitChartCard=()=>{};");
+        const svg = p.e("quota-chart-svg"),
+          tip = p.e("chart-tooltip");
+        svg.getBoundingClientRect = () => ({
+          left: 100,
+          top: 50,
+          width: 960 * scaleX,
+          height: 180 * scaleY,
+        });
+        tip.getBoundingClientRect = () => ({ width: 200, height: 60 });
+        tip.style = {};
+        p.run("renderChart()");
+        const points = JSON.parse(p.run("JSON.stringify(chartContext.points)"));
+        const end = planning ? now + 3600 : now;
+        const screen = (point) => ({
+          clientX: 100 + (42 + ((point.at - end + duration) / duration) * 902) * scaleX,
+          clientY: 50 + (155 - (point.value / 100) * 143) * scaleY,
+        });
+        const hit = svg.children.find((n) => n.attributes.class === "chart-hit");
+        const zero = screen(points[0]),
+          full = screen(points[1]);
+        hit.events.pointermove(zero);
+        assert.equal(tip.hidden, false);
+        hit.events.pointermove({ clientX: zero.clientX, clientY: zero.clientY - 70 });
+        assert.equal(tip.hidden, true);
+        hit.events.pointermove({ clientX: zero.clientX + 5, clientY: zero.clientY + 5 });
+        assert.equal(tip.hidden, false);
+        hit.events.pointermove({ clientX: zero.clientX + 6, clientY: zero.clientY + 6 });
+        assert.equal(tip.hidden, true);
+        if (!weekly) {
+          hit.events.pointermove({ clientX: zero.clientX, clientY: full.clientY });
+          assert.equal(tip.hidden, false);
+          assert.match(p.e("tooltip-statistics").textContent, /剩余 ?100%/);
+        }
+      }
     }
   }
 });

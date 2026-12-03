@@ -749,6 +749,85 @@ function renderActivity(s) {
   if (viewport) viewport.scrollTop = scroll;
 }
 let chartSignature = "";
+let chartContext = { points: [] };
+let chartToolsBusy = false;
+function closeChartTools(focus = false) {
+  $("chart-tools-menu").hidden = true;
+  $("chart-tools-toggle").setAttribute("aria-expanded", "false");
+  if (focus) $("chart-tools-toggle").focus();
+}
+$("chart-tools-toggle").addEventListener("click", () => {
+  const menu = $("chart-tools-menu");
+  menu.hidden = !menu.hidden;
+  $("chart-tools-toggle").setAttribute("aria-expanded", String(!menu.hidden));
+});
+if (typeof window !== "undefined") {
+  window.addEventListener("click", (event) => {
+    if (!event.target.closest(".chart-tools")) closeChartTools();
+  });
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && !$("chart-tools-menu").hidden) {
+      event.preventDefault();
+      closeChartTools(true);
+    }
+  });
+  window.addEventListener("focusin", (event) => {
+    if (!event.target.closest(".chart-tools")) closeChartTools();
+  });
+}
+async function manageChartData(operation) {
+  if (chartToolsBusy) return;
+  chartToolsBusy = true;
+  closeChartTools(true);
+  $("chart-tools-toggle").disabled = true;
+  try {
+    if (operation === "export") {
+      const response = await fetch("/api/statistics/export", { cache: "no-store" });
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error || "统计数据读取失败");
+      if (!navigator.clipboard?.writeText) throw Error("浏览器不支持剪贴板写入");
+      await navigator.clipboard.writeText(JSON.stringify(data));
+      showFeedback(
+        "toast",
+        `已导出 ${data.samples.length} 条采样及 ${data.fills.length} 段补全数据`,
+        true,
+      );
+    } else if (operation === "import") {
+      if (!navigator.clipboard?.readText) throw Error("浏览器不支持剪贴板读取");
+      const text = await navigator.clipboard.readText();
+      if (text.length > 8_000_000) throw Error("剪贴板统计数据超过 8 MB");
+      let data;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        throw Error("剪贴板中没有有效的额度统计数据");
+      }
+      await action("statistics/import", "toast", data);
+    } else {
+      renderChart();
+      const { points, key, planning } = chartContext;
+      const fills = [];
+      for (let i = 1; i < points.length; i++) {
+        if (points[i].delta === null)
+          fills.push({ key, planning, start: points[i - 1].sampledAt, end: points[i].sampledAt });
+      }
+      if (!fills.length) showFeedback("toast", "当前图表没有可补全的缺失区域", true);
+      else await action("statistics/fill", "toast", { account: snapshot?.current?.account, fills });
+    }
+  } catch (error) {
+    showFeedback(
+      "toast",
+      error.name === "NotAllowedError"
+        ? "剪贴板访问被拒绝，请允许浏览器访问剪贴板后重试"
+        : error.message || "统计操作失败",
+    );
+  } finally {
+    chartToolsBusy = false;
+    $("chart-tools-toggle").disabled = false;
+  }
+}
+for (const operation of ["export", "import", "fill"])
+  $("chart-" + operation).addEventListener("click", () => manageChartData(operation));
 let planningRecheckPending = false;
 const chartPreferencesKey = "quota-starter:chart-preferences:v1";
 const weeklyAutoPlan = $("weekly-auto-plan"),
@@ -864,7 +943,15 @@ function renderChart() {
   const points =
     planning && reset === null
       ? []
-      : chartData(history, start, planning ? Math.min(now, end) : end, key, planning);
+      : chartData(
+          history,
+          start,
+          planning ? Math.min(now, end) : end,
+          key,
+          planning,
+          snapshot?.quotaFills || [],
+        );
+  chartContext = { points, key, planning };
   const height = Math.max(60, $("quota-chart").clientHeight || 180),
     width = Math.max(280, $("quota-chart").clientWidth || 960),
     signature = JSON.stringify([
@@ -1035,7 +1122,9 @@ function renderChart() {
               ? "恢复 " + delta.toFixed(0) + " 个百分点"
               : "无变化";
       const statistics =
-        remainingLabel(point.sampledAt, point.value) + (planning ? "" : " " + change);
+        remainingLabel(point.sampledAt, Number(point.value.toFixed(2))) +
+        (planning ? "" : " " + change) +
+        (point.synthetic ? " · 补全估算" : "");
       const bounds = svg.getBoundingClientRect();
       hit.setAttribute("aria-label", time(point.sampledAt) + " " + statistics);
       showChartTooltip(
@@ -1047,16 +1136,22 @@ function renderChart() {
     };
     hit.addEventListener("pointermove", (event) => {
       const bounds = svg.getBoundingClientRect();
-      const cursor = ((event.clientX - bounds.left) / bounds.width) * width;
-      let lo = 0,
-        hi = points.length - 1;
-      while (lo < hi) {
-        const mid = Math.floor((lo + hi) / 2);
-        if (cursor > (x(points[mid].at) + x(points[mid + 1].at)) / 2) lo = mid + 1;
-        else hi = mid;
+      // Hit testing uses screen pixels on both axes so SVG resizing cannot
+      // turn the circular hover area into a tall strip around a timestamp.
+      let nearest = -1,
+        distance = 8;
+      for (let i = 0; i < points.length; i++) {
+        const point = points[i];
+        const candidate = Math.hypot(
+          event.clientX - (bounds.left + (x(point.at) / width) * bounds.width),
+          event.clientY - (bounds.top + (y(point.value) / height) * bounds.height),
+        );
+        if (candidate <= distance) {
+          nearest = i;
+          distance = candidate;
+        }
       }
-      const radius = Math.max(4, (((weekly ? 3600 : 60) / duration) * plot) / 2);
-      if (Math.abs(cursor - x(points[lo].at)) <= radius) showPoint(lo, event);
+      if (nearest >= 0) showPoint(nearest, event);
       else hideChartTooltip();
     });
     hit.addEventListener("focus", () => showPoint(selected));
@@ -1129,16 +1224,21 @@ function renderChart() {
         tabindex: 0,
         "aria-label": time(sampleTime) + " " + label,
       });
-      const show = () => {
+      const show = (event) => {
         const bounds = svg.getBoundingClientRect();
-        showChartTooltip(
-          sampleTime,
-          label,
-          bounds.left + (cx / width) * bounds.width,
-          bounds.top + (cy / height) * bounds.height,
-        );
+        const screenX = bounds.left + (cx / width) * bounds.width,
+          screenY = bounds.top + (cy / height) * bounds.height;
+        if (
+          event?.type?.startsWith("pointer") &&
+          Math.hypot(event.clientX - screenX, event.clientY - screenY) > 8
+        ) {
+          hideChartTooltip();
+          return;
+        }
+        showChartTooltip(sampleTime, label, screenX, screenY);
       };
       hit.addEventListener("pointerenter", show);
+      hit.addEventListener("pointermove", show);
       hit.addEventListener("pointerleave", hideChartTooltip);
       hit.addEventListener("focus", show);
       hit.addEventListener("blur", hideChartTooltip);
