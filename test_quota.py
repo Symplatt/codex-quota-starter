@@ -527,6 +527,8 @@ class HTTPTests(unittest.TestCase):
         cls.tmp.cleanup()
 
     def setUp(self):
+        # Route tests share a store; discard snapshots seeded by earlier tests.
+        self.engine.store.set("current", None)
         self.engine.read_requested = None
         self.engine.store.set("connection", {})
         self.engine.set_paused(False)
