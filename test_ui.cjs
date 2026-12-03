@@ -1417,10 +1417,41 @@ test("completed request lists only verified refreshed quota windows", async () =
       after: { primary: { resetsAt: 30 }, secondary: { resetsAt: 40 } },
     },
   };
-  assert.match(p.run("activityText(record)[1]"), /^已完成；5小时额度已刷新；周额度已刷新/);
+  assert.match(p.run("activityText(record)[1]"), /^已完成；五小时额度已刷新；周额度已刷新/);
   p.c.record.detail.after = null;
   assert.doesNotMatch(p.run("activityText(record)[1]"), /额度已刷新/);
 });
+test("completed request marks restored quota even when reset time stays unchanged", async () => {
+  const p = setup();
+  await p.respond(status());
+  for (const [primary, secondary, expected] of [
+    [0, 47, "已完成；五小时额度已刷新"],
+    [15, 0, "已完成；周额度已刷新"],
+    [0, 0, "已完成；五小时额度已刷新；周额度已刷新"],
+    [15, 47, "已完成"],
+    [null, null, "已完成"],
+  ]) {
+    p.c.record = {
+      kind: "trigger",
+      detail: {
+        status: "completed",
+        before: {
+          primary: { usedPercent: primary, resetsAt: 100 },
+          secondary: { usedPercent: secondary, resetsAt: 200 },
+        },
+        after: {
+          primary: { usedPercent: primary, resetsAt: 103 },
+          secondary: { usedPercent: secondary, resetsAt: 200 },
+        },
+        evidence: "刷新时间未变",
+      },
+    };
+    assert.equal(p.run("activityText(record)[1]"), expected + "\n刷新时间未变");
+    p.c.record.detail.status = "unknown";
+    assert.doesNotMatch(p.run("activityText(record)[1]"), /额度已刷新/);
+  }
+});
+
 test("title responds only at its two click thresholds", async () => {
   const p = setup();
   await p.respond(status());

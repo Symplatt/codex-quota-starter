@@ -693,12 +693,15 @@ function activityText(event) {
     const refreshed = [];
     if (d.status === "completed" && d.before && d.after) {
       for (const [key, label] of [
-        ["primary", "5小时额度已刷新"],
+        ["primary", "五小时额度已刷新"],
         ["secondary", "周额度已刷新"],
       ]) {
         const before = d.before[key],
           after = d.after[key];
-        if (before && after && after.resetsAt > before.resetsAt + 5) refreshed.push(label);
+        // A window may already be full before the request; its reset timestamp
+        // then stays almost unchanged even though quota has been restored.
+        if (before && after && (after.usedPercent === 0 || after.resetsAt > before.resetsAt + 5))
+          refreshed.push(label);
       }
     }
     details.push([labels[d.status] || d.status || "", ...refreshed].join("；"));
