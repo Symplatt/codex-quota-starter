@@ -85,6 +85,57 @@ class Statistics:
                 fills=self._fills(db, account, now),
             )
 
+    def fill_all(self, account):
+        data = self.export()
+        current = self.store.get("current") or {}
+        if not account or account != current.get("account") or account != data["account"]:
+            raise ValueError("额度统计账户已变化")
+        now = data["exportedAt"]
+        fills = []
+        for key in KEYS:
+            weekly = key == KEYS[1]
+            step = 3600 if weekly else 60
+            duration = WEEK if weekly else 5 * 3600
+            for planning in (False, True):
+                end = math.floor(now / 60) * 60
+                if planning:
+                    end = (current.get("weeklyResetAt") if weekly and current.get("secondary")
+                           else None if weekly else (current.get("primary") or {}).get("resetsAt"))
+                    if not number(end) or end <= now:
+                        continue
+                start = end - duration
+                buckets = {}
+                for sample in data["samples"]:
+                    stamp = sample["checkedAt" if planning else "minute"]
+                    if start <= stamp <= min(end, now) and sample[key] is not None:
+                        bucket = math.ceil(stamp / step) - 1 if weekly else sample["minute"] // step
+                        buckets[bucket] = (bucket, stamp, sample[key], sample["checkedAt"])
+                points = list(buckets.values())
+                if not points:
+                    continue
+                first = points[0]
+                leading = True
+                for left, right in zip(points, points[1:]):
+                    continuous = (right[0] == left[0] + 1 if weekly
+                                  else 0 < right[3] - left[3] <= 90)
+                    leading = leading and continuous and right[2] == first[2]
+                    if leading and first[1] > start and right[1] - first[1] > 1800:
+                        estimates = [[start + i * step, first[2]]
+                                     for i in range(math.ceil((first[1] - start) / step))]
+                        fills.append(dict(key=key, planning=planning, start=start,
+                                          end=first[1], points=estimates))
+                        leading = False
+                    if not continuous:
+                        count = max(2, math.ceil((right[1] - left[1]) / step))
+                        estimates = [[left[1] + (right[1] - left[1]) * i / count,
+                                      left[2] + (right[2] - left[2]) * i / count]
+                                     for i in range(1, count)]
+                        fills.append(dict(key=key, planning=planning, start=left[1],
+                                          end=right[1], points=estimates))
+        if not fills:
+            return {"message": "四张图表均无可补全的缺失区域"}
+        return self.apply({"account": account, "fills": fills}, fill_only=True)
+
     def validate_fills(self, fills, now):
         if not isinstance(fills, list) or len(fills) > 20162:
             raise ValueError("补全数据格式或数量无效")

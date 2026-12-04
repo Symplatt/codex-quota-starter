@@ -3,6 +3,8 @@
 import hashlib
 import math
 import re
+import sqlite3
+from quota_statistics import Statistics
 import threading
 import time
 import uuid
@@ -487,6 +489,11 @@ class Engine:
             },
         )
         self.store.sample(account_key, snapshot, now)
+        if refresh_weekly and self.store.get('autoFill', False):
+            try:
+                Statistics(self.store).fill_all(account_key)
+            except (ValueError, sqlite3.Error) as exc:
+                self.store.log('statistics', {'error': str(exc)})
         cancelled = self.store.cancel_invalid_schedule(
             snapshot["primary"]["resetsAt"],
             now,

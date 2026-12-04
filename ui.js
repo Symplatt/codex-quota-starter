@@ -182,6 +182,7 @@ function updateControls() {
   $("pause").disabled = offline || pendingActions.has("pause") || pendingActions.has("resume");
   $("timeline-handle").disabled = $("choose-time").disabled || !timing?.sendAt;
   $("poll-while-paused").disabled = offline || pollSettingBusy;
+  $("auto-fill").disabled = offline || pendingActions.has("settings/auto-fill");
   $("delay-error-banner").disabled = offline || pendingActions.has("settings/delay-error-banner");
 }
 let timelineGeometry = null,
@@ -807,35 +808,7 @@ async function manageChartData(operation) {
       }
       await action("statistics/import", "toast", data);
     } else {
-      renderChart();
-      const { key, planning, start, end } = chartContext;
-      const points = chartData(snapshot?.quotaHistory || [], start, end, key, planning);
-      const fills = [];
-      for (let i = 1; i < points.length; i++) {
-        if (points[i].delta === null) {
-          const left = points[i - 1],
-            right = points[i];
-          const step = key === "secondaryRemaining" ? 3600 : 60;
-          const count = Math.max(2, Math.ceil((right.at - left.at) / step));
-          const estimates = [];
-          for (let j = 1; j < count; j++) {
-            const ratio = j / count;
-            estimates.push([
-              left.sampledAt + (right.sampledAt - left.sampledAt) * ratio,
-              left.value + (right.value - left.value) * ratio,
-            ]);
-          }
-          fills.push({
-            key,
-            planning,
-            start: left.sampledAt,
-            end: right.sampledAt,
-            points: estimates,
-          });
-        }
-      }
-      if (!fills.length) showFeedback("toast", "当前图表没有可补全的缺失区域", true);
-      else await action("statistics/fill", "toast", { account: snapshot?.current?.account, fills });
+      await action("statistics/fill-all", "toast", { account: snapshot?.current?.account });
     }
   } catch (error) {
     showFeedback(
@@ -1338,6 +1311,7 @@ function renderStatus(s, announce = true) {
   $("status").textContent = shortStatus(s);
   $("status-detail").textContent = s.status;
   $("status").title = s.status;
+  if (!pendingActions.has("settings/auto-fill")) $("auto-fill").checked = s.autoFill === true;
   delayErrorBanner = s.delayErrorBanner === true;
   if (announce) renderErrorBanner(s);
   const c = s.current;
@@ -1613,6 +1587,10 @@ $("autostart").addEventListener("change", (event) => setAutostart(event.currentT
 $("poll-while-paused").addEventListener("change", (event) =>
   setPollWhilePaused(event.currentTarget.checked),
 );
+$("auto-fill").addEventListener("change", async (event) => {
+  await action("settings/auto-fill", "toast", { enabled: event.target.checked });
+  await refresh();
+});
 $("delay-error-banner").addEventListener("change", (event) =>
   setDelayErrorBanner(event.currentTarget.checked),
 );

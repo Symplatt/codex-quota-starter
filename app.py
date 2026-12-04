@@ -107,6 +107,7 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                         "paused": False,
                         "pollWhilePaused": False,
                         "delayErrorBanner": False,
+                        "autoFill": False,
                         "scheduleNotice": None,
                         "current": None,
                     }
@@ -124,6 +125,7 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                         "linked": engine.linked,
                         "paused": state["paused"],
                         "pollWhilePaused": state["pollWhilePaused"],
+                        "autoFill": state["autoFill"],
                         "delayErrorBanner": state["delayErrorBanner"],
                         "connection": connection,
                         "scheduleNotice": state["scheduleNotice"],
@@ -164,9 +166,11 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                     return self.send(400, {"error": str(exc)})
                 except (RuntimeError, subprocess.TimeoutExpired) as exc:
                     return self.send(409, {"error": str(exc)})
-            if self.path in ("/api/statistics/import", "/api/statistics/fill"):
+            if self.path in ("/api/statistics/import", "/api/statistics/fill", "/api/statistics/fill-all"):
                 try:
                     body = self.read_object(8_000_000, "统计数据格式无效或超过 8 MB")
+                    if self.path.endswith("/fill-all"):
+                        return self.send(200, statistics.fill_all(body.get("account")))
                     return self.send(
                         200, statistics.apply(body, fill_only=self.path.endswith("/fill"))
                     )
@@ -237,13 +241,16 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
             if self.path == "/api/pause":
                 engine.set_paused(True)
                 return self.send(200, {"message": "已暂停；已提交的请求可能仍会完成"})
-            if self.path in ("/api/settings/poll-while-paused", "/api/settings/delay-error-banner"):
+            if self.path in ("/api/settings/poll-while-paused", "/api/settings/delay-error-banner", "/api/settings/auto-fill"):
                 try:
                     body = self.read_object(1024, "设置数据无效")
                     if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):
                         raise ValueError("设置开关必须是布尔值")
                     enabled = body["enabled"]
-                    if self.path.endswith("/delay-error-banner"):
+                    if self.path.endswith("/auto-fill"):
+                        engine.store.set("autoFill", enabled)
+                        message = "已开启自动补全缺失" if enabled else "已关闭自动补全缺失"
+                    elif self.path.endswith("/delay-error-banner"):
                         engine.store.set("delayErrorBanner", enabled)
                         message = "已开启延迟错误提示" if enabled else "已关闭延迟错误提示"
                     else:
