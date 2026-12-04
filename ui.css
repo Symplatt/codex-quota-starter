@@ -2242,7 +2242,8 @@ html {
   min-width: 0;
 }
 .quota + .quota {
-  border-left: 1px solid #e1e8de;
+  /* Original quota divider: 1px solid #e1e8de. */
+  border-left: 0;
   padding-left: 10%;
 }
 .quota-ring {

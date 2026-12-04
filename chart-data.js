@@ -21,7 +21,15 @@
         const bucket = weekly ? Math.ceil(sampledAt / 3600) - 1 : Math.floor(sampledAt / 60);
         if (samples.has(bucket)) continue;
         const at = weekly ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
-        samples.set(bucket, { at, sampledAt, checkedAt: sampledAt, bucket, value, synthetic: true, linear: true });
+        samples.set(bucket, {
+          at,
+          sampledAt,
+          checkedAt: sampledAt,
+          bucket,
+          value,
+          synthetic: true,
+          linear: true,
+        });
       }
     }
     const points = [...samples.values()].sort((a, b) => a.bucket - b.bucket);

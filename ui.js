@@ -813,16 +813,25 @@ async function manageChartData(operation) {
       const fills = [];
       for (let i = 1; i < points.length; i++) {
         if (points[i].delta === null) {
-          const left = points[i - 1], right = points[i];
+          const left = points[i - 1],
+            right = points[i];
           const step = key === "secondaryRemaining" ? 3600 : 60;
           const count = Math.max(2, Math.ceil((right.at - left.at) / step));
           const estimates = [];
           for (let j = 1; j < count; j++) {
             const ratio = j / count;
-            estimates.push([left.sampledAt + (right.sampledAt - left.sampledAt) * ratio,
-              left.value + (right.value - left.value) * ratio]);
+            estimates.push([
+              left.sampledAt + (right.sampledAt - left.sampledAt) * ratio,
+              left.value + (right.value - left.value) * ratio,
+            ]);
           }
-          fills.push({ key, planning, start: left.sampledAt, end: right.sampledAt, points: estimates });
+          fills.push({
+            key,
+            planning,
+            start: left.sampledAt,
+            end: right.sampledAt,
+            points: estimates,
+          });
         }
       }
       if (!fills.length) showFeedback("toast", "当前图表没有可补全的缺失区域", true);

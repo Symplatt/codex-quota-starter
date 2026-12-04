@@ -114,8 +114,13 @@ class StatisticsTests(unittest.TestCase):
     def test_estimates_survive_reopen_and_export(self):
         stats = self.statistics_fixture()
         end = self.now[0]
-        fill = dict(key="primaryRemaining", planning=False, start=end-120, end=end,
-                    points=[[end-60, 73.5]])
+        fill = dict(
+            key="primaryRemaining",
+            planning=False,
+            start=end - 120,
+            end=end,
+            points=[[end - 60, 73.5]],
+        )
         stats.apply(dict(account="A", fills=[fill]), fill_only=True)
         restarted = Statistics(Store(self.path, clock=lambda: end))
         self.assertEqual(restarted.export()["fills"], [fill])

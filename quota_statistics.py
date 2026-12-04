@@ -185,14 +185,19 @@ class Statistics:
                 if total > 50000:
                     raise ValueError("补全点数量过多")
                 for point in points:
-                    if (not isinstance(point, list) or len(point) != 2
-                            or not all(number(v) for v in point)
-                            or not fill["start"] <= point[0] <= fill["end"]
-                            or not 0 <= point[1] <= 100):
+                    if (
+                        not isinstance(point, list)
+                        or len(point) != 2
+                        or not all(number(v) for v in point)
+                        or not fill["start"] <= point[0] <= fill["end"]
+                        or not 0 <= point[1] <= 100
+                    ):
                         raise ValueError("补全点时间或额度无效")
                     if point[0] >= cutoff:
-                        db.execute("INSERT OR REPLACE INTO quota_fill_points VALUES (?,?,?,?,?)",
-                                   (account, fill["key"], fill["planning"], *point))
+                        db.execute(
+                            "INSERT OR REPLACE INTO quota_fill_points VALUES (?,?,?,?,?)",
+                            (account, fill["key"], fill["planning"], *point),
+                        )
             self.write_fills(db, account, fills, now)
             message = (
                 f"已补全 {len(fills)} 段缺失区域"
