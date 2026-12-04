@@ -111,6 +111,15 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual(stats.export()["samples"], before)
         self.assertEqual(stats.fills(), body["fills"])
 
+    def test_estimates_survive_reopen_and_export(self):
+        stats = self.statistics_fixture()
+        end = self.now[0]
+        fill = dict(key="primaryRemaining", planning=False, start=end-120, end=end,
+                    points=[[end-60, 73.5]])
+        stats.apply(dict(account="A", fills=[fill]), fill_only=True)
+        restarted = Statistics(Store(self.path, clock=lambda: end))
+        self.assertEqual(restarted.export()["fills"], [fill])
+
     def test_retention_catches_up_and_only_removes_own_expired_months(self):
         for month in ("2025-01", "2026-07", "2026-08", "2026-09", "2026-10"):
             (self.store.log_dir / f"quota-starter-{month}.jsonl").write_text("log")

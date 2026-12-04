@@ -808,11 +808,22 @@ async function manageChartData(operation) {
       await action("statistics/import", "toast", data);
     } else {
       renderChart();
-      const { points, key, planning } = chartContext;
+      const { key, planning, start, end } = chartContext;
+      const points = chartData(snapshot?.quotaHistory || [], start, end, key, planning);
       const fills = [];
       for (let i = 1; i < points.length; i++) {
-        if (points[i].delta === null)
-          fills.push({ key, planning, start: points[i - 1].sampledAt, end: points[i].sampledAt });
+        if (points[i].delta === null) {
+          const left = points[i - 1], right = points[i];
+          const step = key === "secondaryRemaining" ? 3600 : 60;
+          const count = Math.max(2, Math.ceil((right.at - left.at) / step));
+          const estimates = [];
+          for (let j = 1; j < count; j++) {
+            const ratio = j / count;
+            estimates.push([left.sampledAt + (right.sampledAt - left.sampledAt) * ratio,
+              left.value + (right.value - left.value) * ratio]);
+          }
+          fills.push({ key, planning, start: left.sampledAt, end: right.sampledAt, points: estimates });
+        }
       }
       if (!fills.length) showFeedback("toast", "当前图表没有可补全的缺失区域", true);
       else await action("statistics/fill", "toast", { account: snapshot?.current?.account, fills });
@@ -954,7 +965,7 @@ function renderChart() {
           planning,
           snapshot?.quotaFills || [],
         );
-  chartContext = { points, key, planning };
+  chartContext = { points, key, planning, start, end: planning ? Math.min(now, end) : end };
   const height = Math.max(60, $("quota-chart").clientHeight || 180),
     width = Math.max(280, $("quota-chart").clientWidth || 960),
     signature = JSON.stringify([

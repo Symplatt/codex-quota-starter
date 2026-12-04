@@ -44,6 +44,9 @@ class Store:
                     account TEXT NOT NULL, minute INTEGER NOT NULL, checked REAL NOT NULL,
                     primary_used REAL NOT NULL, secondary_used REAL,
                     PRIMARY KEY(account, minute));
+                CREATE TABLE IF NOT EXISTS quota_fill_points (
+                    account TEXT, quota TEXT, planning INTEGER, stamp REAL, value REAL,
+                    PRIMARY KEY(account, quota, planning, stamp));
                 CREATE TABLE IF NOT EXISTS quota_chart_fills (
                     account TEXT NOT NULL, quota TEXT NOT NULL, planning INTEGER NOT NULL,
                     start REAL NOT NULL, end REAL NOT NULL,

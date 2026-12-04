@@ -2308,7 +2308,8 @@ html {
 }
 .schedule-row .run-panel .metric + .metric {
   border-top: 0;
-  border-left: 1px solid #e1e8de;
+  /* Original divider: 1px solid #e1e8de. */
+  border-left: 0;
   padding: 0 0 0 17%;
 }
 .schedule-row .run-panel .metric-label {

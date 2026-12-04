@@ -14,7 +14,17 @@
       const at = weekly ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
       samples.set(bucket, { at, sampledAt, bucket, checkedAt, value: point[key] });
     }
-    const points = [...samples.values()];
+    for (const fill of fills) {
+      if (fill.key !== key || fill.planning !== planning) continue;
+      for (const [sampledAt, value] of fill.points || []) {
+        if (sampledAt < start || sampledAt > end) continue;
+        const bucket = weekly ? Math.ceil(sampledAt / 3600) - 1 : Math.floor(sampledAt / 60);
+        if (samples.has(bucket)) continue;
+        const at = weekly ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
+        samples.set(bucket, { at, sampledAt, checkedAt: sampledAt, bucket, value, synthetic: true, linear: true });
+      }
+    }
+    const points = [...samples.values()].sort((a, b) => a.bucket - b.bucket);
     for (let i = 0; i < points.length; i++) {
       const previous = points[i - 1],
         point = points[i];
@@ -22,6 +32,7 @@
       const continuous = weekly
         ? previous && point.bucket - previous.bucket === 1
         : elapsed > 0 && elapsed <= primaryMaxInterval;
+      if (previous?.synthetic) point.linear = true;
       point.delta = continuous ? point.value - previous.value : null;
     }
     const result = [];

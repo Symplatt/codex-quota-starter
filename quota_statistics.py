@@ -37,7 +37,7 @@ class Statistics:
             "WHERE account=? AND end>? AND start<=? ORDER BY start,end",
             (account, math.floor(now / 60) * 60 - WEEK, now),
         )
-        return [
+        ranges = [
             {
                 "key": r[0],
                 "planning": bool(r[1]),
@@ -46,6 +46,16 @@ class Statistics:
             }
             for r in rows
         ]
+
+        for fill in ranges:
+            points = db.execute(
+                "SELECT stamp,value FROM quota_fill_points WHERE account=? AND quota=? "
+                "AND planning=? AND stamp BETWEEN ? AND ? ORDER BY stamp",
+                (account, fill["key"], fill["planning"], fill["start"], fill["end"]),
+            ).fetchall()
+            if points:
+                fill["points"] = [list(row) for row in points]
+        return ranges
 
     def export(self):
         now = self.store.clock()
@@ -165,6 +175,24 @@ class Statistics:
                 "secondary_used=excluded.secondary_used",
                 ((account, *point) for point in valid.values()),
             )
+            db.execute("DELETE FROM quota_fill_points WHERE stamp<?", (cutoff,))
+            total = 0
+            for fill in body.get("fills", []):
+                points = fill.get("points", [])
+                if not isinstance(points, list):
+                    raise ValueError("补全点格式无效")
+                total += len(points)
+                if total > 50000:
+                    raise ValueError("补全点数量过多")
+                for point in points:
+                    if (not isinstance(point, list) or len(point) != 2
+                            or not all(number(v) for v in point)
+                            or not fill["start"] <= point[0] <= fill["end"]
+                            or not 0 <= point[1] <= 100):
+                        raise ValueError("补全点时间或额度无效")
+                    if point[0] >= cutoff:
+                        db.execute("INSERT OR REPLACE INTO quota_fill_points VALUES (?,?,?,?,?)",
+                                   (account, fill["key"], fill["planning"], *point))
             self.write_fills(db, account, fills, now)
             message = (
                 f"已补全 {len(fills)} 段缺失区域"
