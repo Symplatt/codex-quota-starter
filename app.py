@@ -166,7 +166,11 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                     return self.send(400, {"error": str(exc)})
                 except (RuntimeError, subprocess.TimeoutExpired) as exc:
                     return self.send(409, {"error": str(exc)})
-            if self.path in ("/api/statistics/import", "/api/statistics/fill", "/api/statistics/fill-all"):
+            if self.path in (
+                "/api/statistics/import",
+                "/api/statistics/fill",
+                "/api/statistics/fill-all",
+            ):
                 try:
                     body = self.read_object(8_000_000, "统计数据格式无效或超过 8 MB")
                     if self.path.endswith("/fill-all"):
@@ -241,7 +245,11 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
             if self.path == "/api/pause":
                 engine.set_paused(True)
                 return self.send(200, {"message": "已暂停；已提交的请求可能仍会完成"})
-            if self.path in ("/api/settings/poll-while-paused", "/api/settings/delay-error-banner", "/api/settings/auto-fill"):
+            if self.path in (
+                "/api/settings/poll-while-paused",
+                "/api/settings/delay-error-banner",
+                "/api/settings/auto-fill",
+            ):
                 try:
                     body = self.read_object(1024, "设置数据无效")
                     if not isinstance(body, dict) or not isinstance(body.get("enabled"), bool):

@@ -516,6 +516,40 @@ test("paused badge never claims background running even when still connected", a
   assert.equal(p.e("badge").textContent, "已断开");
 });
 
+test("refresh time wheels wrap within each column's selectable values", async () => {
+  const p = setup();
+  await p.respond(status());
+  p.run('$("choose-time").events.click()');
+  for (const index of [0, 1, 2, 3, 4]) {
+    p.run(`{
+      const items = candidates(${index}).filter(item => !item.disabled);
+      selectPart(${index}, items.at(-1));
+      stepWheel(${index}, 1);
+      if (selected(${index}) !== items[0].value) throw new Error("downward wrap failed");
+      stepWheel(${index}, -1);
+      if (selected(${index}) !== items.at(-1).value) throw new Error("upward wrap failed");
+    }`);
+  }
+});
+
+test("chart switches default to checked after upgrade and remember same-version edits", async () => {
+  const preferences = {},
+    ids = ["weekly-auto-plan", "primary-auto-history"],
+    first = setup({}, preferences);
+  await first.respond(status());
+  for (const id of ids) {
+    assert.equal(first.e(id).checked, true);
+    first.e(id).checked = false;
+    first.e(id).events.change();
+  }
+  const same = setup({}, preferences);
+  await same.respond(status());
+  for (const id of ids) assert.equal(same.e(id).checked, false);
+  const upgraded = setup({}, preferences);
+  await upgraded.respond({ ...status(), version: "1.4.6" });
+  for (const id of ids) assert.equal(upgraded.e(id).checked, true);
+});
+
 test("chart selections survive reload and a new browser session", async () => {
   const preferences = {},
     p = setup({}, preferences);
@@ -706,9 +740,9 @@ test("refresh picker disables invalid minutes and converts cross-day time", asyn
   );
   assert.equal(p.run("candidates(4).filter(x=>x.disabled).length"), 10);
   p.run("stepWheel(4,-1)");
-  assert.equal(p.run("parts(draftRefresh)[4]"), 10);
+  assert.equal(p.run("parts(draftRefresh)[4]"), 59);
   p.run("stepWheel(4,1)");
-  assert.equal(p.run("parts(draftRefresh)[4]"), 11);
+  assert.equal(p.run("parts(draftRefresh)[4]"), 10);
 });
 test("changing months clamps month-end and handles year rollover", async () => {
   const p = setup();
@@ -1555,15 +1589,14 @@ test("sample hover uses Euclidean screen distance across steep drops and SVG sca
         tip.getBoundingClientRect = () => ({ width: 200, height: 60 });
         tip.style = {};
         p.run("renderChart()");
-        const points = JSON.parse(p.run("JSON.stringify(chartContext.points)"));
         const end = planning ? now + 3600 : now;
         const screen = (point) => ({
           clientX: 100 + (42 + ((point.at - end + duration) / duration) * 902) * scaleX,
           clientY: 50 + (155 - (point.value / 100) * 143) * scaleY,
         });
         const hit = svg.children.find((n) => n.attributes.class === "chart-hit");
-        const zero = screen(points[0]),
-          full = screen(points[1]);
+        const zero = screen({ at: now - interval * 2, value: 0 }),
+          full = screen({ at: now - interval, value: 100 });
         hit.events.pointermove(zero);
         assert.equal(tip.hidden, false);
         hit.events.pointermove({ clientX: zero.clientX, clientY: zero.clientY - 70 });

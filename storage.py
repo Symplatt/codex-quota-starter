@@ -280,6 +280,24 @@ class Store:
                 (key, json.dumps(value, ensure_ascii=False)),
             )
 
+    def apply_install_defaults(self, version):
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT value FROM state WHERE key='settingsDefaultsVersion'"
+            ).fetchone()
+            saved_version = json.dumps(version)
+            if row and row[0] == saved_version:
+                return
+            db.executemany(
+                "INSERT OR REPLACE INTO state VALUES (?,?)",
+                (
+                    ("pollWhilePaused", "true"),
+                    ("autoFill", "true"),
+                    ("settingsDefaultsVersion", saved_version),
+                ),
+            )
+
     def log(self, kind, detail, now=None):
         with self.connect() as db:
             db.execute(

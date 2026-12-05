@@ -106,10 +106,43 @@ class StatisticsTests(unittest.TestCase):
                 }
             ],
         }
-        stats.apply(body, fill_only=True)
-        stats.apply(body, fill_only=True)
+        self.assertIn("已补全 1 段", stats.apply(body, fill_only=True)["message"])
+        self.assertIn("没有需要", stats.apply(body, fill_only=True)["message"])
         self.assertEqual(stats.export()["samples"], before)
         self.assertEqual(stats.fills(), body["fills"])
+        body["fills"][0]["points"] = [[self.now[0] - 60, 73.5]]
+        self.assertIn("已补全 1 段", stats.apply(body, fill_only=True)["message"])
+        self.assertIn("没有需要", stats.apply(body, fill_only=True)["message"])
+        with self.store.connect() as db:
+            self.assertEqual(
+                db.execute("SELECT COUNT(*) FROM events WHERE kind='control'").fetchone()[0],
+                2,
+            )
+
+    def test_automatic_fill_does_not_log_the_same_gap_after_another_sample(self):
+        stats = self.statistics_fixture()
+        sample = {"primary": {"usedPercent": 10}, "secondary": {"usedPercent": 20}}
+        self.store.sample("A", sample, self.now[0] - 600)
+        self.assertIn("已补全 1 段", stats.fill_all("A")["message"])
+        self.now[0] += 60
+        self.store.sample("A", sample, self.now[0])
+        self.assertIn("没有需要", stats.fill_all("A")["message"])
+
+    def test_install_defaults_only_reset_target_settings_once_per_version(self):
+        self.store.apply_install_defaults("1")
+        self.assertTrue(self.store.get("pollWhilePaused"))
+        self.assertTrue(self.store.get("autoFill"))
+        self.assertIsNone(self.store.get("delayErrorBanner"))
+        for key in ("delayErrorBanner", "paused"):
+            self.store.set(key, True)
+        for key in ("pollWhilePaused", "autoFill"):
+            self.store.set(key, False)
+        self.store.apply_install_defaults("1")
+        self.assertFalse(self.store.get("pollWhilePaused"))
+        self.assertFalse(self.store.get("autoFill"))
+        self.store.apply_install_defaults("2")
+        for key in ("pollWhilePaused", "autoFill", "delayErrorBanner", "paused"):
+            self.assertTrue(self.store.get(key))
 
     def test_estimates_survive_reopen_and_export(self):
         stats = self.statistics_fixture()

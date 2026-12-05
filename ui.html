@@ -354,14 +354,17 @@
             <span>出错后5分钟再提示</span>
           </label>
           <label>
-            <input type="checkbox" id="weekly-auto-plan" checked />
+            <input type="checkbox" id="weekly-auto-plan" checked disabled />
             <span>切换到周额度时自动使用规划统计</span>
           </label>
           <label>
-            <input type="checkbox" id="primary-auto-history" checked />
+            <input type="checkbox" id="primary-auto-history" checked disabled />
             <span>切换到五小时额度时自动使用历程统计</span>
           </label>
-          <label class="delay-error-option"><input type="checkbox" id="auto-fill" disabled /><span>自动补全缺失</span></label>
+          <label class="delay-error-option">
+            <input type="checkbox" id="auto-fill" disabled />
+            <span>自动补全缺失</span>
+          </label>
         </div>
         <div class="small" id="startup-error" role="status"></div>
       </section>

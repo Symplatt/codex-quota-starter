@@ -57,7 +57,7 @@ class Statistics:
                 fill["points"] = [list(row) for row in points]
         return ranges
 
-    def export(self):
+    def export(self, *, include_fills=True):
         now = self.store.clock()
         with self.store.connect() as db:
             db.execute("BEGIN")
@@ -82,11 +82,11 @@ class Statistics:
                 account=account,
                 exportedAt=now,
                 samples=samples,
-                fills=self._fills(db, account, now),
+                fills=self._fills(db, account, now) if include_fills else [],
             )
 
     def fill_all(self, account):
-        data = self.export()
+        data = self.export(include_fills=False)
         current = self.store.get("current") or {}
         if not account or account != current.get("account") or account != data["account"]:
             raise ValueError("额度统计账户已变化")
@@ -99,8 +99,13 @@ class Statistics:
             for planning in (False, True):
                 end = math.floor(now / 60) * 60
                 if planning:
-                    end = (current.get("weeklyResetAt") if weekly and current.get("secondary")
-                           else None if weekly else (current.get("primary") or {}).get("resetsAt"))
+                    end = (
+                        current.get("weeklyResetAt")
+                        if weekly and current.get("secondary")
+                        else None
+                        if weekly
+                        else (current.get("primary") or {}).get("resetsAt")
+                    )
                     if not number(end) or end <= now:
                         continue
                 start = end - duration
@@ -115,23 +120,47 @@ class Statistics:
                     continue
                 first = points[0]
                 leading = True
-                for left, right in zip(points, points[1:]):
-                    continuous = (right[0] == left[0] + 1 if weekly
-                                  else 0 < right[3] - left[3] <= 90)
+                for left, right in zip(points, points[1:], strict=False):
+                    continuous = right[0] == left[0] + 1 if weekly else 0 < right[3] - left[3] <= 90
                     leading = leading and continuous and right[2] == first[2]
                     if leading and first[1] > start and right[1] - first[1] > 1800:
-                        estimates = [[start + i * step, first[2]]
-                                     for i in range(math.ceil((first[1] - start) / step))]
-                        fills.append(dict(key=key, planning=planning, start=start,
-                                          end=first[1], points=estimates))
+                        # Use a fixed grid so a rolling window does not add new
+                        # estimates for the same buckets on every poll.
+                        origin = (
+                            math.ceil(start / step) * step if weekly and not planning else start
+                        )
+                        estimates = [
+                            [origin + i * step, first[2]]
+                            for i in range(max(0, math.ceil((first[1] - origin) / step)))
+                        ]
+                        fills.append(
+                            dict(
+                                key=key,
+                                planning=planning,
+                                start=start,
+                                end=first[1],
+                                points=estimates,
+                            )
+                        )
                         leading = False
                     if not continuous:
                         count = max(2, math.ceil((right[1] - left[1]) / step))
-                        estimates = [[left[1] + (right[1] - left[1]) * i / count,
-                                      left[2] + (right[2] - left[2]) * i / count]
-                                     for i in range(1, count)]
-                        fills.append(dict(key=key, planning=planning, start=left[1],
-                                          end=right[1], points=estimates))
+                        estimates = [
+                            [
+                                left[1] + (right[1] - left[1]) * i / count,
+                                left[2] + (right[2] - left[2]) * i / count,
+                            ]
+                            for i in range(1, count)
+                        ]
+                        fills.append(
+                            dict(
+                                key=key,
+                                planning=planning,
+                                start=left[1],
+                                end=right[1],
+                                points=estimates,
+                            )
+                        )
         if not fills:
             return {"message": "四张图表均无可补全的缺失区域"}
         return self.apply({"account": account, "fills": fills}, fill_only=True)
@@ -139,8 +168,7 @@ class Statistics:
     def validate_fills(self, fills, now):
         if not isinstance(fills, list) or len(fills) > 20162:
             raise ValueError("补全数据格式或数量无效")
-        valid = []
-        cutoff = math.floor(now / 60) * 60 - WEEK
+        total = 0
         for fill in fills:
             if (
                 not isinstance(fill, dict)
@@ -152,31 +180,57 @@ class Statistics:
                 or fill["end"] - fill["start"] > WEEK
             ):
                 raise ValueError("补全区间无效")
-            if fill["end"] > cutoff:
-                valid.append((fill["key"], int(fill["planning"]), fill["start"], fill["end"]))
-        return valid
+            points = fill.get("points", [])
+            if not isinstance(points, list):
+                raise ValueError("补全点格式无效")
+            total += len(points)
+            if total > 50000:
+                raise ValueError("补全点数量过多")
+            for point in points:
+                if (
+                    not isinstance(point, list)
+                    or len(point) != 2
+                    or not all(number(v) for v in point)
+                    or not fill["start"] <= point[0] <= fill["end"]
+                    or not 0 <= point[1] <= 100
+                ):
+                    raise ValueError("补全点时间或额度无效")
 
-    def write_fills(self, db, account, fills, now):
-        db.execute("DELETE FROM quota_chart_fills WHERE end<?", (now - WEEK - 60,))
-        # Coalesce overlapping ranges so repeated clicks never grow an unbounded ledger.
-        for key, planning, start, end in fills:
-            overlaps = db.execute(
-                "SELECT start,end FROM quota_chart_fills WHERE account=? AND quota=? "
+    def write_fill(self, db, account, fill, cutoff):
+        key, planning = fill["key"], fill["planning"]
+        start, end = fill["start"], fill["end"]
+        # Check coverage and point changes inside the same write transaction,
+        # including when an automatic fill races with a manual fill.
+        overlaps = db.execute(
+            "SELECT start,end FROM quota_chart_fills WHERE account=? AND quota=? "
+            "AND planning=? AND start<=? AND end>=?",
+            (account, key, planning, end, start),
+        ).fetchall()
+        extended = not any(left <= start and right >= end for left, right in overlaps)
+        if extended:
+            # Coalesce overlapping ranges to bound the ledger.
+            start = min([start, *(left for left, _ in overlaps)])
+            end = max([end, *(right for _, right in overlaps)])
+            db.execute(
+                "DELETE FROM quota_chart_fills WHERE account=? AND quota=? "
                 "AND planning=? AND start<=? AND end>=?",
                 (account, key, planning, end, start),
-            ).fetchall()
-            if overlaps:
-                start = min(start, *(r[0] for r in overlaps))
-                end = max(end, *(r[1] for r in overlaps))
-                db.execute(
-                    "DELETE FROM quota_chart_fills WHERE account=? AND quota=? "
-                    "AND planning=? AND start<=? AND end>=?",
-                    (account, key, planning, end, start),
-                )
+            )
             db.execute(
-                "INSERT OR REPLACE INTO quota_chart_fills VALUES (?,?,?,?,?)",
+                "INSERT INTO quota_chart_fills VALUES (?,?,?,?,?)",
                 (account, key, planning, start, end),
             )
+        changed = db.executemany(
+            "INSERT INTO quota_fill_points VALUES (?,?,?,?,?) "
+            "ON CONFLICT(account,quota,planning,stamp) DO UPDATE SET value=excluded.value "
+            "WHERE value IS NOT excluded.value",
+            (
+                (account, key, planning, at, value)
+                for at, value in fill.get("points", [])
+                if at >= cutoff
+            ),
+        ).rowcount
+        return extended or changed > 0
 
     def apply(self, body, *, fill_only=False):
         now = self.store.clock()
@@ -185,7 +239,9 @@ class Statistics:
             raise ValueError("统计数据格式无效")
         if not fill_only and (body.get("format") != FORMAT or body.get("schemaVersion") != 1):
             raise ValueError("请导入本软件导出的额度统计数据")
-        fills = self.validate_fills(body.get("fills", []), now)
+        fills = body.get("fills", [])
+        self.validate_fills(fills, now)
+        fills = [fill for fill in fills if fill["end"] > cutoff]
         samples = body.get("samples", []) if not fill_only else []
         if not isinstance(samples, list) or len(samples) > 10081:
             raise ValueError("统计采样格式或数量无效")
@@ -227,31 +283,12 @@ class Statistics:
                 ((account, *point) for point in valid.values()),
             )
             db.execute("DELETE FROM quota_fill_points WHERE stamp<?", (cutoff,))
-            total = 0
-            for fill in body.get("fills", []):
-                points = fill.get("points", [])
-                if not isinstance(points, list):
-                    raise ValueError("补全点格式无效")
-                total += len(points)
-                if total > 50000:
-                    raise ValueError("补全点数量过多")
-                for point in points:
-                    if (
-                        not isinstance(point, list)
-                        or len(point) != 2
-                        or not all(number(v) for v in point)
-                        or not fill["start"] <= point[0] <= fill["end"]
-                        or not 0 <= point[1] <= 100
-                    ):
-                        raise ValueError("补全点时间或额度无效")
-                    if point[0] >= cutoff:
-                        db.execute(
-                            "INSERT OR REPLACE INTO quota_fill_points VALUES (?,?,?,?,?)",
-                            (account, fill["key"], fill["planning"], *point),
-                        )
-            self.write_fills(db, account, fills, now)
+            db.execute("DELETE FROM quota_chart_fills WHERE end<?", (now - WEEK - 60,))
+            changed = sum(self.write_fill(db, account, fill, cutoff) for fill in fills)
+            if fill_only and not changed:
+                return {"message": "没有需要新增或更新的补全数据"}
             message = (
-                f"已补全 {len(fills)} 段缺失区域"
+                f"已补全 {changed} 段缺失区域"
                 if fill_only
                 else f"已导入 {len(valid)} 条采样及 {len(fills)} 段补全数据"
             )

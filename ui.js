@@ -483,8 +483,9 @@ function selectPart(index, item) {
 function stepWheel(index, direction) {
   const items = candidates(index).filter((x) => !x.disabled),
     current = items.findIndex((x) => x.value === selected(index));
-  const next = items[current + direction];
-  if (next) selectPart(index, next);
+  if (!items.length) return;
+  const next = current < 0 ? (direction > 0 ? 0 : items.length - 1) : current + direction;
+  selectPart(index, items[(next + items.length) % items.length]);
 }
 function renderWheels() {
   const { min, max } = bounds();
@@ -753,7 +754,6 @@ function renderActivity(s) {
   if (viewport) viewport.scrollTop = scroll;
 }
 let chartSignature = "";
-let chartContext = { points: [] };
 let chartToolsBusy = false;
 function closeChartTools(focus = false) {
   $("chart-tools-menu").hidden = true;
@@ -826,8 +826,10 @@ for (const operation of ["export", "import", "fill"])
   $("chart-" + operation).addEventListener("click", () => manageChartData(operation));
 let planningRecheckPending = false;
 const chartPreferencesKey = "quota-starter:chart-preferences:v1";
+const chartSettingsKey = "quota-starter:chart-settings";
 const weeklyAutoPlan = $("weekly-auto-plan"),
   primaryAutoHistory = $("primary-auto-history");
+let chartSettingsVersion;
 function restoreChartPreferences() {
   weeklyAutoPlan.checked = primaryAutoHistory.checked = true;
   try {
@@ -835,8 +837,33 @@ function restoreChartPreferences() {
     if (saved && ["primaryRemaining", "secondaryRemaining"].includes(saved.quota))
       $("chart-quota").value = saved.quota;
     if (saved?.mode === "plan") $("chart-mode").value = "plan";
-    weeklyAutoPlan.checked = saved?.weeklyAutoPlan !== false;
-    primaryAutoHistory.checked = saved?.primaryAutoHistory !== false;
+  } catch {}
+}
+function restoreChartSettings(version) {
+  if (!version || version === chartSettingsVersion) return;
+  chartSettingsVersion = version;
+  weeklyAutoPlan.disabled = primaryAutoHistory.disabled = false;
+  weeklyAutoPlan.checked = primaryAutoHistory.checked = true;
+  try {
+    const saved = JSON.parse(localStorage.getItem(chartSettingsKey));
+    if (saved?.version === version) {
+      weeklyAutoPlan.checked = saved.weeklyAutoPlan !== false;
+      primaryAutoHistory.checked = saved.primaryAutoHistory !== false;
+      return;
+    }
+  } catch {}
+  rememberChartSettings();
+}
+function rememberChartSettings() {
+  try {
+    localStorage.setItem(
+      chartSettingsKey,
+      JSON.stringify({
+        version: chartSettingsVersion,
+        weeklyAutoPlan: weeklyAutoPlan.checked,
+        primaryAutoHistory: primaryAutoHistory.checked,
+      }),
+    );
   } catch {}
 }
 function rememberChartPreferences() {
@@ -846,8 +873,6 @@ function rememberChartPreferences() {
       JSON.stringify({
         quota: $("chart-quota").value,
         mode: $("chart-mode").value,
-        weeklyAutoPlan: weeklyAutoPlan.checked,
-        primaryAutoHistory: primaryAutoHistory.checked,
       }),
     );
   } catch {}
@@ -947,7 +972,6 @@ function renderChart() {
           planning,
           snapshot?.quotaFills || [],
         );
-  chartContext = { points, key, planning, start, end: planning ? Math.min(now, end) : end };
   const height = Math.max(60, $("quota-chart").clientHeight || 180),
     width = Math.max(280, $("quota-chart").clientWidth || 960),
     signature = JSON.stringify([
@@ -1267,8 +1291,8 @@ $("chart-quota").addEventListener("change", () => {
   }
   changeChartPreferences();
 });
-weeklyAutoPlan.addEventListener("change", rememberChartPreferences);
-primaryAutoHistory.addEventListener("change", rememberChartPreferences);
+weeklyAutoPlan.addEventListener("change", rememberChartSettings);
+primaryAutoHistory.addEventListener("change", rememberChartSettings);
 if (typeof ResizeObserver !== "undefined")
   new ResizeObserver(renderChart).observe($("quota-chart"));
 if (typeof window !== "undefined") window.addEventListener("resize", renderChart);
@@ -1292,6 +1316,7 @@ function renderStatus(s, announce = true) {
   if (!s.current && snapshot?.current)
     s = { ...s, current: snapshot.current, timing: snapshot.timing };
   snapshot = s;
+  restoreChartSettings(s.version);
   paused = s.paused;
   $("quota-chart-panel").setAttribute("data-paused", String(paused && s.pollWhilePaused !== true));
   $("version").textContent = "v" + s.version;

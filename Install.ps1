@@ -8,7 +8,11 @@ $python = (Get-Command python -ErrorAction Stop).Source
 if ($LASTEXITCODE -ne 0) { throw 'Python 3.11+ is required.' }
 if (-not (Get-Command codex -ErrorAction SilentlyContinue)) { throw 'Install official Codex CLI first: npm install -g @openai/codex' }
 $oldTask = Get-ScheduledTask -TaskName 'QuotaStarter-WorkCodex' -ErrorAction SilentlyContinue
-$preserveDisabled = $oldTask -and (-not $oldTask.Settings.Enabled)
+$installedVersionFile = Join-Path $destination 'version.py'
+$sameVersion = (Test-Path -LiteralPath $installedVersionFile) -and
+    ((Get-FileHash -LiteralPath $installedVersionFile).Hash -eq
+     (Get-FileHash -LiteralPath (Join-Path $source 'version.py')).Hash)
+$preserveDisabled = $sameVersion -and $oldTask -and (-not $oldTask.Settings.Enabled)
 $files = @(& $python -X utf8 (Join-Path $source 'release_manifest.py') --install)
 if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw 'Could not validate release installation files.' }
 if (Test-Path -LiteralPath (Join-Path $destination 'Stop.ps1')) { & (Join-Path $destination 'Stop.ps1') }
@@ -33,6 +37,8 @@ if ((Test-Path -LiteralPath $fromDb) -and -not (Test-Path -LiteralPath $toDb)) {
     & $python -c 'import sqlite3,sys; a=sqlite3.connect(sys.argv[1]); b=sqlite3.connect(sys.argv[2]); a.backup(b); b.close(); a.close()' $fromDb $toDb
     if ($LASTEXITCODE -ne 0) { throw 'Could not migrate local deduplication ledger.' }
 }
+& $python -c 'import sys; sys.path.insert(0, sys.argv[1]); from storage import Store; from version import VERSION; Store(sys.argv[2]).apply_install_defaults(VERSION)' $destination $toDb
+if ($LASTEXITCODE -ne 0) { throw 'Could not apply installation settings.' }
 & (Join-Path $destination 'Install-Autostart.ps1') -Disabled:$preserveDisabled -NoStart
 $programs = [Environment]::GetFolderPath('Programs')
 $shell = New-Object -ComObject WScript.Shell
