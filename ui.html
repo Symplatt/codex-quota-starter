@@ -33,7 +33,7 @@
       </header>
       <div class="error-banner" id="error-banner" role="alert" hidden></div>
       <div class="schedule-row" id="schedule-panel">
-        <section class="panel time-panel">
+        <section class="panel time-panel" id="refresh-panel">
           <div class="section-head">
             <h2 class="card-title" id="schedule-title">额度刷新</h2>
           </div>
@@ -415,6 +415,17 @@
       <div class="feedback" id="schedule-feedback" role="status"></div>
       <div class="feedback" id="toast" role="status"></div>
     </div>
+    <dialog id="import-conflict" class="task-dialog" aria-labelledby="import-conflict-title">
+      <form method="dialog">
+        <div class="task-dialog-head"><h2 id="import-conflict-title">统计数据冲突</h2></div>
+        <p id="import-conflict-message"></p>
+        <div class="task-dialog-actions">
+          <button value="" autofocus>取消</button>
+          <button value="existing">以已有数据为主</button>
+          <button value="incoming" class="primary">以剪贴板为主</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="help-dialog" aria-labelledby="help-title">
       <div class="help-header">
         <div>

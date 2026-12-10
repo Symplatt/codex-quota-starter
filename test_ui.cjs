@@ -59,6 +59,38 @@ test("imported real samples take precedence over interpolated gap values", () =>
   assert.equal(points.find((p) => p.at === 120).synthetic, undefined);
   assert.equal(points.find((p) => p.at === 60).value, 45);
 });
+
+test("planning origin stays at the left edge even in the first real sample bucket", () => {
+  for (const key of ["primaryRemaining", "secondaryRemaining"]) {
+    const start = 3610,
+      end = 3700;
+    const history = [{ minute: 3600, checkedAt: 3620, [key]: 85 }];
+    const fills = [{ key, planning: true, start, end: 3620, points: [[start, 100]] }];
+    const points = charts.chartData(history, start, end, key, true, fills);
+    assert.equal(points[0].at, start);
+    assert.equal(points[0].value, 100);
+    assert.equal(points.at(-1).value, 85);
+    assert.ok(
+      charts
+        .chartPath(
+          points,
+          (x) => x,
+          (y) => y,
+        )
+        .startsWith("M3610 100 L"),
+    );
+    const real = charts.chartData(
+      [{ minute: 3600, checkedAt: start, [key]: 80 }],
+      start,
+      end,
+      key,
+      true,
+      fills,
+    );
+    assert.equal(real.filter((p) => p.synthetic).length, 0);
+    assert.equal(real[0].value, 80);
+  }
+});
 const source =
   fs.readFileSync(__dirname + "/chart-data.js", "utf8") +
   "\n" +
@@ -211,11 +243,14 @@ test("pause disables timing edits and grays all timeline events until resumed", 
   assert.equal(p.e("auto-time").disabled, true);
   assert.equal(p.e("timeline-handle").disabled, true);
   assert.equal(p.e("schedule-timeline").attributes["data-paused"], "true");
+  assert.equal(p.e("refresh-panel").attributes["data-paused"], "true");
+  assert.equal(p.e("quota-chart-panel").attributes["data-paused"], "true");
   p.run("refresh()");
   await p.respond({ ...s, paused: false });
   assert.equal(p.e("choose-time").disabled, false);
   assert.equal(p.e("auto-time").disabled, false);
   assert.equal(p.e("schedule-timeline").attributes["data-paused"], "false");
+  assert.equal(p.e("refresh-panel").attributes["data-paused"], "false");
 });
 
 test("scheduled refresh activity shows planned time and actual result or waiting reason", async () => {
@@ -548,6 +583,50 @@ test("chart switches default to checked after upgrade and remember same-version 
   const upgraded = setup({}, preferences);
   await upgraded.respond({ ...status(), version: "1.4.6" });
   for (const id of ids) assert.equal(upgraded.e(id).checked, true);
+});
+
+test("minute dial shows neighbours across both seams without empty rows", async () => {
+  const p = setup();
+  await p.respond(status());
+  p.run('$("choose-time").events.click()');
+  p.run("stepWheel(3, 1)");
+  for (const value of [0, 59]) {
+    p.run(`selectPart(4, candidates(4).find(item => item.value === ${value}))`);
+    assert.deepEqual(
+      p.e("wheel-minute").children.map((n) => n.textContent),
+      value === 0 ? ["58", "59", "00", "01", "02"] : ["57", "58", "59", "00", "01"],
+    );
+    assert.equal(
+      p.e("wheel-minute").children.filter((n) => n.className.includes("selected")).length,
+      1,
+    );
+  }
+});
+
+test("clipboard conflicts require a choice and cancel performs no second import", async () => {
+  for (const policy of ["", "existing", "incoming"]) {
+    const p = setup();
+    await p.respond(status());
+    p.c.navigator = {
+      clipboard: {
+        readText: async () =>
+          JSON.stringify({ format: "quota-starter-statistics", conflictPolicy: "incoming" }),
+      },
+    };
+    p.c.calls = [];
+    p.run("action = async (...args) => {calls.push(args); return {conflicts: 2}}");
+    const pending = p.run('manageChartData("import")');
+    await new Promise((resolve) => setImmediate(resolve));
+    const dialog = p.e("import-conflict");
+    assert.match(p.e("import-conflict-message").textContent, /2 处数据冲突/);
+    assert.equal(p.c.calls[0][2].conflictPolicy, null);
+    dialog.returnValue = policy;
+    dialog.events.close();
+    await pending;
+    assert.equal(p.c.calls.length, policy ? 2 : 1);
+    if (policy) assert.equal(p.c.calls[1][2].conflictPolicy, policy);
+    assert.equal(p.e("chart-tools-toggle").disabled, false);
+  }
 });
 
 test("chart selections survive reload and a new browser session", async () => {
@@ -1452,6 +1531,10 @@ test("completed request lists only verified refreshed quota windows", async () =
     },
   };
   assert.match(p.run("activityText(record)[1]"), /^已完成；五小时额度已刷新；周额度已刷新/);
+  assert.equal(
+    p.run("activityText(record)[0]"),
+    "已发送小额请求，五小时额度已刷新，周额度已刷新。",
+  );
   p.c.record.detail.after = null;
   assert.doesNotMatch(p.run("activityText(record)[1]"), /额度已刷新/);
 });

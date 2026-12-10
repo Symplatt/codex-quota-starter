@@ -498,13 +498,17 @@ function renderWheels() {
   fields.forEach(([key], index) => {
     const list = $("wheel-" + key);
     list.replaceChildren();
-    for (const item of candidates(index)) {
+    const items = candidates(index);
+    const current = items.findIndex((item) => item.value === selected(index));
+    // Keep both neighbours visible even at the numerical seam of the dial.
+    for (let offset = -2; offset <= 2; offset++) {
+      const item = items[(((current + offset) % items.length) + items.length) % items.length];
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = item.label;
       button.disabled = item.disabled;
-      button.className = "wheel-option" + (item.value === selected(index) ? " selected" : "");
-      button.setAttribute("aria-pressed", String(item.value === selected(index)));
+      button.className = "wheel-option" + (offset === 0 ? " selected" : "");
+      button.setAttribute("aria-pressed", String(offset === 0));
       button.setAttribute("aria-label", item.label + fields[index][1]);
       button.addEventListener("click", () => selectPart(index, item));
       list.append(button);
@@ -707,6 +711,7 @@ function activityText(event) {
       }
     }
     details.push([labels[d.status] || d.status || "", ...refreshed].join("；"));
+    if (refreshed.length) name = "已发送小额请求，" + refreshed.join("，") + "。";
     if (d.evidence) details.push(d.evidence);
     else details.push("请求已预留，本周期不重复提交");
     if (d.stoppedReason) details.push(d.stoppedReason);
@@ -806,7 +811,16 @@ async function manageChartData(operation) {
       } catch {
         throw Error("剪贴板中没有有效的额度统计数据");
       }
-      await action("statistics/import", "toast", data);
+      const result = await action(
+        "statistics/import",
+        "toast",
+        { ...data, conflictPolicy: null },
+        true,
+      );
+      if (result?.conflicts) {
+        const policy = await chooseImportConflict(result.conflicts);
+        if (policy) await action("statistics/import", "toast", { ...data, conflictPolicy: policy });
+      }
     } else {
       await action("statistics/fill-all", "toast", { account: snapshot?.current?.account });
     }
@@ -824,6 +838,15 @@ async function manageChartData(operation) {
 }
 for (const operation of ["export", "import", "fill"])
   $("chart-" + operation).addEventListener("click", () => manageChartData(operation));
+function chooseImportConflict(count) {
+  const dialog = $("import-conflict");
+  $("import-conflict-message").textContent = `发现 ${count} 处数据冲突，请选择保留哪一方的数据。`;
+  dialog.returnValue = "";
+  return new Promise((resolve) => {
+    dialog.addEventListener("close", () => resolve(dialog.returnValue), { once: true });
+    dialog.showModal();
+  });
+}
 let planningRecheckPending = false;
 const chartPreferencesKey = "quota-starter:chart-preferences:v1";
 const chartSettingsKey = "quota-starter:chart-settings";
@@ -1318,7 +1341,8 @@ function renderStatus(s, announce = true) {
   snapshot = s;
   restoreChartSettings(s.version);
   paused = s.paused;
-  $("quota-chart-panel").setAttribute("data-paused", String(paused && s.pollWhilePaused !== true));
+  $("refresh-panel").setAttribute("data-paused", String(Boolean(paused)));
+  $("quota-chart-panel").setAttribute("data-paused", String(Boolean(paused)));
   $("version").textContent = "v" + s.version;
   $("installation-path").textContent = s.installationPath || "—";
   $("badge").textContent = paused
@@ -1494,7 +1518,7 @@ async function recheckQuota() {
     updateControls();
   }
 }
-async function action(name, feedback = "toast", body) {
+async function action(name, feedback = "toast", body, returnResult = false) {
   const scheduleEdit = name === "schedule" || name === "schedule/clear";
   if (pendingActions.has(name) || (scheduleEdit && savingSchedule())) return false;
   pendingActions.add(name);
@@ -1545,7 +1569,7 @@ async function action(name, feedback = "toast", body) {
     // A poll already in flight may predate this edit's admission to the queue.
     if (preview && r.ok) preview.operationId = d.operationId;
     await refresh();
-    return r.ok;
+    return returnResult ? (r.ok ? d : null) : r.ok;
   } catch (e) {
     showOffline();
     showFeedback(feedback, "操作结果未确认，请检查当前状态后重试");

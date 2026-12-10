@@ -554,7 +554,14 @@ class HTTPTests(unittest.TestCase):
         data["samples"][0]["primaryRemaining"] = 44
         body = json.dumps(data)
         self.assertEqual(self.request("POST", "/api/statistics/import", body=body)[0], 403)
-        self.assertEqual(self.request("POST", "/api/statistics/import", headers, body)[0], 200)
+        code, content = self.request("POST", "/api/statistics/import", headers, body)
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(content)["conflicts"], 1)
+        self.assertEqual(store.quota_history()[0]["primaryRemaining"], 75)
+        data["conflictPolicy"] = "incoming"
+        self.assertEqual(
+            self.request("POST", "/api/statistics/import", headers, json.dumps(data))[0], 200
+        )
         self.assertEqual(store.quota_history()[0]["primaryRemaining"], 44)
         self.assertEqual(self.request("POST", "/api/statistics/import", headers, "null")[0], 400)
         self.assertEqual(self.request("POST", "/api/statistics/import", headers, "{")[0], 400)

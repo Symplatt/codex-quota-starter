@@ -43,6 +43,7 @@ class StatisticsTests(unittest.TestCase):
         data = stats.export()
         data["samples"][0]["primaryRemaining"] = 12
         data["samples"][0]["secondaryRemaining"] = None
+        data["conflictPolicy"] = "incoming"
         data["fills"] = [
             {
                 "key": "primaryRemaining",
@@ -143,6 +144,94 @@ class StatisticsTests(unittest.TestCase):
         self.store.apply_install_defaults("2")
         for key in ("pollWhilePaused", "autoFill", "delayErrorBanner", "paused"):
             self.assertTrue(self.store.get(key))
+
+    def test_import_conflicts_are_atomic_and_respect_both_choices(self):
+        stats = self.statistics_fixture()
+        before = stats.export()
+        data = stats.export()
+        data["samples"][0]["primaryRemaining"] = 12
+        self.assertEqual(stats.apply(data)["conflicts"], 1)
+        self.assertEqual(stats.export(), before)
+        data["conflictPolicy"] = "existing"
+        stats.apply(data)
+        self.assertEqual(stats.export(), before)
+        data["conflictPolicy"] = "incoming"
+        stats.apply(data)
+        self.assertEqual(stats.export()["samples"], data["samples"])
+
+    def test_fill_conflict_requires_choice_and_preserves_nonconflicting_points(self):
+        stats = self.statistics_fixture()
+        now = self.now[0]
+        fill = dict(
+            key="primaryRemaining",
+            planning=False,
+            start=now - 120,
+            end=now,
+            points=[[now - 60, 70]],
+        )
+        stats.apply(dict(account="A", fills=[fill]), fill_only=True)
+        data = stats.export()
+        data["fills"][0]["points"] = [[now - 60, 30], [now - 30, 40]]
+        self.assertEqual(stats.apply(data)["conflicts"], 1)
+        data["conflictPolicy"] = "existing"
+        stats.apply(data)
+        self.assertEqual(stats.fills()[0]["points"], [[now - 60, 70], [now - 30, 40]])
+        data["conflictPolicy"] = "incoming"
+        stats.apply(data)
+        self.assertEqual(stats.fills()[0]["points"], data["fills"][0]["points"])
+
+    def test_leading_plateau_with_gaps_extends_to_left_edge(self):
+        self.store.set("current", {"account": "A"})
+        now = self.now[0]
+        for offset in (7200, 7140, 4800, 4740):
+            self.store.sample("A", {"primary": {"usedPercent": 0}}, now - offset)
+        stats = Statistics(self.store)
+        self.assertIn("已补全", stats.fill_all("A")["message"])
+        fill = next(f for f in stats.fills() if not f["planning"])
+        self.assertEqual(fill["start"], now - 18000)
+        self.assertEqual(fill["points"][0], [now - 18000, 100])
+        self.assertIn("没有需要", stats.fill_all("A")["message"])
+
+    def test_planning_fill_starts_full_and_persists_for_both_windows(self):
+        now = self.now[0]
+        start = now - 7200
+        self.store.set(
+            "current",
+            {
+                "account": "A",
+                "primary": {"resetsAt": start + 18000},
+                "secondary": {"usedPercent": 20},
+                "weeklyResetAt": start + 604800,
+            },
+        )
+        self.store.sample(
+            "A", {"primary": {"usedPercent": 15}, "secondary": {"usedPercent": 25}}, now - 3600
+        )
+        stats = Statistics(self.store)
+        stats.fill_all("A")
+        for key, value in (("primaryRemaining", 85), ("secondaryRemaining", 75)):
+            fill = next(f for f in stats.fills() if f["planning"] and f["key"] == key)
+            self.assertEqual(fill["points"][0], [start, 100])
+            self.assertEqual(fill["end"], now - 3600)
+            for at, remaining in fill["points"]:
+                self.assertAlmostEqual(remaining, 100 + (value - 100) * (at - start) / 3600)
+        self.assertEqual(Statistics(Store(self.path, clock=lambda: now)).fills(), stats.fills())
+        self.assertIn("没有需要", stats.fill_all("A")["message"])
+
+    def test_planning_fill_without_samples_saves_only_origin(self):
+        now = self.now[0]
+        self.store.set("current", {"account": "A", "primary": {"resetsAt": now + 17970}})
+        stats = Statistics(self.store)
+        stats.fill_all("A")
+        self.assertEqual(stats.fills()[0]["points"], [[now - 30, 100]])
+
+    def test_real_sample_at_planning_origin_is_not_replaced(self):
+        now = self.now[0]
+        self.store.set("current", {"account": "A", "primary": {"resetsAt": now + 17940}})
+        self.store.sample("A", {"primary": {"usedPercent": 20}}, now - 60)
+        stats = Statistics(self.store)
+        stats.fill_all("A")
+        self.assertEqual(stats.fills(), [])
 
     def test_estimates_survive_reopen_and_export(self):
         stats = self.statistics_fixture()

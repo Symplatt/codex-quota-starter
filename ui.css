@@ -1278,7 +1278,7 @@ html {
   border: 1px solid #e8ede4;
   border-radius: 10px;
   background: #fafbf8;
-  padding: 88px 0;
+  padding: 0;
   box-sizing: border-box;
   height: 220px;
 }
@@ -2598,6 +2598,7 @@ html {
 .chart-options {
   flex-wrap: nowrap;
 }
+#refresh-panel[data-paused="true"],
 #quota-chart-panel[data-paused="true"] {
   filter: grayscale(1);
   opacity: 0.65;
@@ -3136,6 +3137,9 @@ dialog.task-dialog {
   display: flex;
   justify-content: flex-end;
   gap: 12px;
+}
+#import-conflict .task-dialog-actions {
+  flex-wrap: wrap;
 }
 .task-dialog h3 {
   font-size: 13px;

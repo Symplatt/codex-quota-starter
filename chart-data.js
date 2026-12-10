@@ -6,6 +6,7 @@
     const primaryMaxInterval = 90;
     const weekly = key === "secondaryRemaining";
     const samples = new Map();
+    let cycleStart;
     for (const point of history) {
       const checkedAt = point.checkedAt ?? point.minute;
       const sampledAt = planning ? checkedAt : point.minute;
@@ -19,6 +20,21 @@
       for (const [sampledAt, value] of fill.points || []) {
         if (sampledAt < start || sampledAt > end) continue;
         const bucket = weekly ? Math.ceil(sampledAt / 3600) - 1 : Math.floor(sampledAt / 60);
+        // Keep the cycle origin at its exact timestamp, including when the first
+        // real read shares its minute/hour bucket. Real data at the origin wins.
+        if (planning && sampledAt === start && value === 100) {
+          if (![...samples.values()].some((point) => point.sampledAt === start))
+            cycleStart = {
+              at: start,
+              sampledAt,
+              checkedAt: start,
+              bucket,
+              value,
+              synthetic: true,
+              linear: true,
+            };
+          continue;
+        }
         if (samples.has(bucket)) continue;
         const at = weekly ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
         samples.set(bucket, {
@@ -33,6 +49,7 @@
       }
     }
     const points = [...samples.values()].sort((a, b) => a.bucket - b.bucket);
+    if (cycleStart) points.unshift(cycleStart);
     for (let i = 0; i < points.length; i++) {
       const previous = points[i - 1],
         point = points[i];

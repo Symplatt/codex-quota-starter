@@ -116,13 +116,37 @@ class Statistics:
                         bucket = math.ceil(stamp / step) - 1 if weekly else sample["minute"] // step
                         buckets[bucket] = (bucket, stamp, sample[key], sample["checkedAt"])
                 points = list(buckets.values())
+                if planning and start < now and (not points or points[0][1] > start):
+                    # The cycle starts full. Persist that assumed point separately
+                    # from measured samples and interpolate only up to a real read.
+                    first_at, first_value = (points[0][1], points[0][2]) if points else (start, 100)
+                    count = max(1, math.ceil((first_at - start) / step))
+                    fills.append(
+                        dict(
+                            key=key,
+                            planning=True,
+                            start=start,
+                            end=first_at if points else min(now, start + 1),
+                            points=[
+                                [
+                                    start + i * step,
+                                    100 + (first_value - 100) * i * step / (first_at - start)
+                                    if points
+                                    else 100,
+                                ]
+                                for i in range(count)
+                            ],
+                        )
+                    )
                 if not points:
                     continue
                 first = points[0]
-                leading = True
+                leading = not planning
                 for left, right in zip(points, points[1:], strict=False):
                     continuous = right[0] == left[0] + 1 if weekly else 0 < right[3] - left[3] <= 90
-                    leading = leading and continuous and right[2] == first[2]
+                    # Equal endpoints across a missing interval are filled flat
+                    # below, so that gap must not discard the leading plateau.
+                    leading = leading and right[2] == first[2]
                     if leading and first[1] > start and right[1] - first[1] > 1800:
                         # Use a fixed grid so a rolling window does not add new
                         # estimates for the same buckets on every poll.
@@ -196,7 +220,7 @@ class Statistics:
                 ):
                     raise ValueError("补全点时间或额度无效")
 
-    def write_fill(self, db, account, fill, cutoff):
+    def write_fill(self, db, account, fill, cutoff, *, preserve_existing=False):
         key, planning = fill["key"], fill["planning"]
         start, end = fill["start"], fill["end"]
         # Check coverage and point changes inside the same write transaction,
@@ -222,8 +246,12 @@ class Statistics:
             )
         changed = db.executemany(
             "INSERT INTO quota_fill_points VALUES (?,?,?,?,?) "
-            "ON CONFLICT(account,quota,planning,stamp) DO UPDATE SET value=excluded.value "
-            "WHERE value IS NOT excluded.value",
+            + (
+                "ON CONFLICT(account,quota,planning,stamp) DO NOTHING"
+                if preserve_existing
+                else "ON CONFLICT(account,quota,planning,stamp) DO UPDATE SET value=excluded.value "
+                "WHERE value IS NOT excluded.value"
+            ),
             (
                 (account, key, planning, at, value)
                 for at, value in fill.get("points", [])
@@ -239,6 +267,9 @@ class Statistics:
             raise ValueError("统计数据格式无效")
         if not fill_only and (body.get("format") != FORMAT or body.get("schemaVersion") != 1):
             raise ValueError("请导入本软件导出的额度统计数据")
+        policy = body.get("conflictPolicy")
+        if policy not in (None, "existing", "incoming"):
+            raise ValueError("请选择有效的冲突处理方式")
         fills = body.get("fills", [])
         self.validate_fills(fills, now)
         fills = [fill for fill in fills if fill["end"] > cutoff]
@@ -276,15 +307,41 @@ class Statistics:
             account = self.account(db)
             if body.get("account") != account:
                 raise ValueError("统计数据不属于当前账户，请切换到对应账户后导入")
+            conflicts = 0
+            if not fill_only:
+                for point in valid.values():
+                    old = db.execute(
+                        "SELECT checked,primary_used,secondary_used FROM quota_samples "
+                        "WHERE account=? AND minute=?",
+                        (account, point[0]),
+                    ).fetchone()
+                    conflicts += bool(old and tuple(old) != point[1:])
+                for fill in fills:
+                    for at, value in fill.get("points", []):
+                        old = db.execute(
+                            "SELECT value FROM quota_fill_points WHERE account=? AND quota=? "
+                            "AND planning=? AND stamp=?",
+                            (account, fill["key"], fill["planning"], at),
+                        ).fetchone()
+                        conflicts += bool(old and old[0] != value)
+                if conflicts and policy is None:
+                    return {"conflicts": conflicts, "message": "存在数据冲突，尚未导入"}
             db.executemany(
                 "INSERT INTO quota_samples VALUES (?,?,?,?,?) ON CONFLICT(account,minute) "
-                "DO UPDATE SET checked=excluded.checked,primary_used=excluded.primary_used,"
-                "secondary_used=excluded.secondary_used",
+                + (
+                    "DO NOTHING"
+                    if policy == "existing"
+                    else "DO UPDATE SET checked=excluded.checked,primary_used=excluded.primary_used,"
+                    "secondary_used=excluded.secondary_used"
+                ),
                 ((account, *point) for point in valid.values()),
             )
             db.execute("DELETE FROM quota_fill_points WHERE stamp<?", (cutoff,))
             db.execute("DELETE FROM quota_chart_fills WHERE end<?", (now - WEEK - 60,))
-            changed = sum(self.write_fill(db, account, fill, cutoff) for fill in fills)
+            changed = sum(
+                self.write_fill(db, account, fill, cutoff, preserve_existing=policy == "existing")
+                for fill in fills
+            )
             if fill_only and not changed:
                 return {"message": "没有需要新增或更新的补全数据"}
             message = (
