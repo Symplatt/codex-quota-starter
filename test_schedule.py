@@ -85,6 +85,79 @@ class ScheduleTests(unittest.TestCase):
         self.assertEqual(e.next_poll, 160)
         self.assertEqual(e.timing()["estimatedResetAt"], 18150)
 
+    def test_automatic_cycles_before_plan_preserve_plan_and_do_not_repeat(self):
+        # Reproduce 21:58 full quota with a 05:00 send / 10:00 refresh target.
+        now = 21 * 3600 + 58 * 60
+        send_at = 29 * 3600
+        fake = FakeRPC([raw(now + 18000, 0)])
+        e = self.engine(fake, now)
+        plan = e.set_schedule(refresh_at=send_at + 18000)
+        e.tick()
+        self.assertEqual(fake.sent, 1)
+        self.assertEqual(self.store.get("schedule"), plan)
+        self.assertIsNone(self.store.recent("attempts")[0]["detail"]["scheduleId"])
+        self.engine(fake, now + 60).tick()
+        self.assertEqual(fake.sent, 1)
+        # 02:58 is too close to 05:00; wait, then execute the original plan.
+        later = FakeRPC([raw(now + 36000, 0)])
+        self.engine(later, now + 18000).tick()
+        self.assertEqual(later.sent, 0)
+        self.assertEqual(self.store.get("schedule"), plan)
+        self.engine(later, send_at).tick()
+        self.assertEqual(later.sent, 1)
+        self.assertEqual(self.store.recent("attempts")[0]["detail"]["scheduleId"], plan["id"])
+
+    def test_multiple_complete_automatic_cycles_before_distant_plan(self):
+        plan = self.engine(FakeRPC([]), 100).set_schedule(60000)
+        for now in (100, 18160, 36220):
+            fake = FakeRPC([raw(now + 18000, 0)])
+            self.engine(fake, now).tick()
+            self.assertEqual(fake.sent, 1)
+            self.assertEqual(self.store.get("schedule"), plan)
+
+    def test_automatic_cycle_leaves_retry_and_uncertainty_margin(self):
+        e = self.engine(FakeRPC([]), 100)
+        e.set_schedule(20000)
+        for now in (1819, 1820, 1821):
+            with self.subTest(now=now):
+                cycle, _, schedule_id = e.select_candidate(
+                    fixtures.normalize(raw(now + 18000, 0)), None, now, False
+                )
+                self.assertEqual(cycle is not None, now == 1819)
+                self.assertIsNone(schedule_id)
+
+    def test_automatic_cycle_rechecks_time_after_preparation(self):
+        fake = FakeRPC([raw(18100, 0)])
+        e = self.engine(fake, 100)
+        plan = e.set_schedule(18300)
+        prepare = fake.prepare
+
+        def delayed_prepare(cwd):
+            e.sleeper(30)
+            return prepare(cwd)
+
+        fake.prepare = delayed_prepare
+        e.tick()
+        self.assertEqual(fake.sent, 0)
+        self.assertEqual(self.store.get("schedule"), plan)
+
+    def test_automatic_cycle_before_plan_respects_pause_limits_and_guard(self):
+        plan = self.engine(FakeRPC([]), 100).set_schedule(60000)
+        for paused, used, weekly, guard in (
+            (True, 0, 20, 0),
+            (False, 0, 100, 0),
+            (False, 1, 20, 0),
+            (False, 0, 20, 20000),
+        ):
+            with self.subTest(paused=paused, used=used, weekly=weekly, guard=guard):
+                self.store.set("paused", paused)
+                self.store.set("pollWhilePaused", True)
+                self.store.set("guard:test", guard)
+                fake = FakeRPC([raw(18100, used, weekly)])
+                self.engine(fake, 100).tick()
+                self.assertEqual(fake.sent, 0)
+                self.assertEqual(self.store.get("schedule"), plan)
+
     def test_three_am_recovery_waits_for_three_thirty_with_rolling_reset(self):
         reset_at, send_at, refresh_at = 3 * 3600, 3 * 3600 + 30 * 60, 8 * 3600 + 30 * 60
         self.store.set("current", {"primary": {"resetsAt": reset_at, "usedPercent": 10}})

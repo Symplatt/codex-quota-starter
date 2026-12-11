@@ -2643,6 +2643,9 @@ html {
   stroke-linejoin: round;
   stroke-linecap: round;
 }
+#quota-chart-panel[data-paused="true"] .chart-line {
+  stroke: #a6ada8;
+}
 .chart-tick {
   stroke: #b9c8b7;
   stroke-width: 1;

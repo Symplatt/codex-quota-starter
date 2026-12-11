@@ -412,6 +412,19 @@ class Engine:
         schedule = self.store.get("schedule")
         if not manual and schedule and schedule["status"] == "pending":
             if now < schedule["sendAt"]:
+                # Allow an intervening automatic cycle only if even a late retry's
+                # uncertainty guard expires before the planned send. Rechecked
+                # after prepare; this request must not consume the manual plan.
+                if (
+                    snapshot["primary"]["usedPercent"] == 0
+                    and max(
+                        now + WINDOW + RETRY_BUDGET + 120,
+                        snapshot["primary"]["resetsAt"],
+                    )
+                    < schedule["sendAt"]
+                ):
+                    cycle, reason = candidate(snapshot, previous, now)
+                    return cycle, reason, None
                 return None, "等待手动设定时间", None
             cycle, reason = candidate(snapshot, previous, now, manual=True)
             return cycle, ("按手动时间发送" if cycle else reason), schedule["id"]
