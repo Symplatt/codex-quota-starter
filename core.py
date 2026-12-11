@@ -483,11 +483,14 @@ class Engine:
         now = self.clock()
         weekly_key = "weekly-reset:" + account_key
         weekly = self.store.get(weekly_key)
-        # Explicit checks refresh the estimate even when five-hour quota is not
-        # full. Routine non-full polling keeps the last confirmed estimate.
+        weekly_end = (snapshot.get("secondary") or {}).get("resetsAt")
+        previous_weekly_end = (weekly or {}).get("resetsAt")
+        # A new weekly window can already have usage at its first sample.
+        if weekly_end is not None and weekly_end > now and weekly_end != previous_weekly_end:
+            refresh_weekly = True
         if refresh_weekly:
             weekly = {
-                "resetsAt": (snapshot.get("secondary") or {}).get("resetsAt"),
+                "resetsAt": weekly_end,
                 "checkedAt": now,
             }
             self.store.set(weekly_key, weekly)

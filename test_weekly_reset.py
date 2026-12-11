@@ -20,12 +20,12 @@ class WeeklyResetTests(unittest.TestCase):
         engine._publish((account, None), snapshot)
         return self.store.get("current")["weeklyResetAt"]
 
-    def test_each_full_snapshot_refreshes_but_routine_nonfull_reads_keep_estimate(self):
+    def test_each_full_snapshot_refreshes_but_nonfull_reads_adopt_new_cutoff(self):
         e = self.engine(fixtures.FakeRPC([]), 100)
-        self.assertIsNone(self.publish(e, 10, 90000))
+        self.assertEqual(self.publish(e, 10, 90000), 90000)
         self.assertEqual(self.publish(e, 0, 91000), 91000)
         self.assertEqual(self.publish(e, 0, 92000), 92000)
-        self.assertEqual(self.publish(e, 1, 93000), 92000)
+        self.assertEqual(self.publish(e, 1, 93000), 93000)
         self.assertEqual(self.publish(e, 0, 94000), 94000)
 
     def test_full_read_after_restart_refreshes_saved_estimate(self):
@@ -37,7 +37,7 @@ class WeeklyResetTests(unittest.TestCase):
     def test_accounts_do_not_share_previous_usage_or_estimates(self):
         e = self.engine(fixtures.FakeRPC([]), 100)
         self.assertEqual(self.publish(e, 0, 90000, "one"), 90000)
-        self.assertIsNone(self.publish(e, 1, 91000, "two"))
+        self.assertEqual(self.publish(e, 1, 91000, "two"), 91000)
         self.assertEqual(self.publish(e, 0, 92000, "two"), 92000)
         self.assertEqual(self.publish(e, 0, 93000, "one"), 93000)
 
@@ -45,7 +45,7 @@ class WeeklyResetTests(unittest.TestCase):
         e = self.engine(fixtures.FakeRPC([]), 100)
         self.assertIsNone(self.publish(e, 0, 90000, missing=True))
         self.assertEqual(self.publish(e, 0, 91000), 91000)
-        self.assertEqual(self.publish(e, 1, 92000), 91000)
+        self.assertEqual(self.publish(e, 1, 92000), 92000)
         self.assertEqual(self.publish(e, 0, 93000), 93000)
 
     def test_full_quota_upgrade_initializes_cache_from_new_read(self):
@@ -104,8 +104,34 @@ class WeeklyResetTests(unittest.TestCase):
         e = self.engine(fake, 100)
         self.publish(e, 0, 90000, "test@example.test")
         e.tick(check_only=True)
-        self.assertEqual(self.store.get("current")["weeklyResetAt"], 90000)
+        self.assertEqual(self.store.get("current")["weeklyResetAt"], 99000)
         self.assertEqual(fake.reads, 1)
+
+    def test_weekly_rollover_with_usage_updates_plan_and_fills_new_origin(self):
+        now = 800000
+        self.store.clock = lambda: now
+        start = now - 30
+        end = start + 7 * 86400
+        previous = self.engine(fixtures.FakeRPC([]), start - 60)
+        self.publish(previous, 0, start + 5 * 86400, "test@example.test")
+        self.store.set("autoFill", True)
+        fake = fixtures.FakeRPC([self.quota(10, end, weekly_used=2)])
+        # Keep the primary window active to isolate weekly rollover behavior.
+        fake.values[0]["rateLimits"]["primary"]["resetsAt"] = now + 1000
+        self.engine(fake, now).tick()
+        current = self.store.get("current")
+        self.assertEqual(current["weeklyResetAt"], end)
+        self.assertEqual(current["secondary"]["usedPercent"], 2)
+        self.assertEqual(fake.reads, 1)
+        self.assertEqual(fake.sent, 0)
+        with self.store.connect() as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT stamp,value FROM quota_fill_points "
+                    "WHERE quota='secondaryRemaining' AND planning=1"
+                ).fetchone()[:],
+                (start, 100),
+            )
 
     def test_missing_weekly_in_explicit_read_clears_old_estimate(self):
         raw = self.quota(10, 99000)
