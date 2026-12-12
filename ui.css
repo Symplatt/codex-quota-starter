@@ -3430,12 +3430,20 @@ body.page-scrolled:before {
   content: attr(data-tooltip);
   position: absolute;
   z-index: 5;
-  right: 0;
-  bottom: calc(100% + 4px);
+  left: 0;
+  width: max-content;
+  top: calc(100% + 4px);
   padding: 5px 8px;
   border-radius: 5px;
   background: #191919;
   color: white;
   font-size: 12px;
   white-space: nowrap;
+}
+
+@media (max-width: 620px) {
+  #weekly-copy[data-tooltip]::after {
+    max-width: 100%;
+    white-space: normal;
+  }
 }
