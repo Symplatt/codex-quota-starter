@@ -61,6 +61,19 @@ class WeeklyResetTests(unittest.TestCase):
         raw["rateLimits"]["secondary"]["resetsAt"] = reset
         return raw
 
+    def test_weekly_recovery_sends_once_during_completed_primary_guard(self):
+        used = self.quota(0, 90000)
+        full = self.quota(5, 95000, weekly_used=0)
+        rpc = fixtures.FakeRPC([used])
+        engine = self.engine(rpc, 100)
+        engine.tick()
+        self.assertEqual(rpc.sent, 1)
+        rpc.values = [full]
+        engine.tick(check_only=True)
+        engine.tick()
+        engine.tick()
+        self.assertEqual(rpc.sent, 2)
+
     def test_all_three_controls_refresh_weekly_time_while_five_hour_not_full(self):
         for control in ("request_check", "reconnect", "resume"):
             with self.subTest(control=control):

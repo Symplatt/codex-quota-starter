@@ -90,8 +90,10 @@ function renderQuota(id, quota, weeklyResetAt) {
             : "可正常发送请求"
           : "额度已用尽";
   if (id === "weekly")
-    $("weekly-copy").title =
-      value !== null && weeklyResetAt ? "预计更新：" + time(weeklyResetAt) : "";
+    $("weekly-copy").setAttribute(
+      "data-tooltip",
+      value !== null && weeklyResetAt ? "预计更新：" + time(weeklyResetAt) : "",
+    );
 }
 function timeBlock(id, dateId, value) {
   $(id).textContent = clockTime(value);

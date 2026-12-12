@@ -71,6 +71,8 @@ def candidate(snapshot, previous, now, manual=False):
         return None, "额度受限，等待服务器恢复"
     end = snapshot["primary"]["resetsAt"]
     used = snapshot["primary"]["usedPercent"]
+    if snapshot.get("weeklyCycle") and not manual:
+        return snapshot["weeklyCycle"], "周额度已恢复至100%"
     if end <= now - 2:
         return f"after:{end}", "已越过服务器重置边界"
     if manual:

@@ -340,7 +340,17 @@ def main():
 
     def run():
         try:
+            last_hour = int(time.time() // 3600)
             while not stop.is_set():
+                hour = int(time.time() // 3600)
+                if hour != last_hour:
+                    last_hour = hour
+                    current = store.get("current") or {}
+                    if store.get("autoFill", False) and current.get("account"):
+                        try:
+                            Statistics(store).fill_all(current["account"])
+                        except (ValueError, sqlite3.Error) as exc:
+                            store.log("statistics", {"error": str(exc)})
                 engine.audit_schedule_due()
                 if (
                     (engine.polling_enabled() or engine.read_requested)

@@ -494,6 +494,26 @@ class Engine:
                 "checkedAt": now,
             }
             self.store.set(weekly_key, weekly)
+        secondary = snapshot.get("secondary")
+        pending_key = "weekly-trigger:" + account_key
+        if secondary and secondary["usedPercent"] == 0:
+            previous = self.store.get("snapshot:" + account_key) or {}
+            prior = previous.get("secondary") or {}
+            crossed_boundary = 0 < prior.get("resetsAt", 0) <= now < secondary["resetsAt"]
+            if prior.get("usedPercent", 0) > 0 or crossed_boundary:
+                self.store.set(pending_key, f"weekly:{account_key}:{now}")
+            pending = self.store.get(pending_key)
+            if pending:
+                with self.store.connect() as db:
+                    claimed = db.execute(
+                        "SELECT 1 FROM claims WHERE cycle=?", (pending,)
+                    ).fetchone()
+                if claimed:
+                    self.store.set(pending_key, None)
+                else:
+                    snapshot["weeklyCycle"] = pending
+        elif secondary and self.store.get(pending_key):
+            self.store.set(pending_key, None)
         self.store.set("snapshot:" + account_key, snapshot)
         self.store.set(
             "current",
@@ -661,7 +681,7 @@ class Engine:
             cycle, reason, schedule_id = self.select_candidate(snap, previous, now, manual)
             if not cycle:
                 return self._ok(reason)
-            if now < self.store.guard_until():
+            if self.store.guard_blocks(cycle, now):
                 return self._ok('本周期已有发送记录，等待下一窗口；结果未知时保留防重复保护')
             with self.store.connect() as db:
                 claimed = db.execute('SELECT 1 FROM claims WHERE cycle=?', (cycle,)).fetchone()

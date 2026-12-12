@@ -1214,7 +1214,7 @@ test("quota rings show live values, clamp percentages and handle missing weekly 
     "更新：" + p.run('time(snapshot.current.weeklyResetAt).split(" ")[0]'),
   );
   assert.equal(
-    p.e("weekly-copy").title,
+    p.e("weekly-copy").attributes["data-tooltip"],
     "预计更新：" + p.run("time(snapshot.current.weeklyResetAt)"),
   );
   p.run("renderQuota('weekly',null)");
@@ -1242,10 +1242,10 @@ test("weekly update label switches from date to Beijing clock below 24 hours", a
   assert.match(p.e("weekly-copy").textContent, /^更新：\d{2}:\d{2}:\d{2}$/);
   p.run('renderQuota("weekly",{usedPercent:20},null)');
   assert.equal(p.e("weekly-copy").textContent, "预计更新待检测");
-  assert.equal(p.e("weekly-copy").title, "");
+  assert.equal(p.e("weekly-copy").attributes["data-tooltip"], "");
   p.run('renderQuota("weekly",null,labelAt)');
   assert.equal(p.e("weekly-copy").textContent, "未返回额度");
-  assert.equal(p.e("weekly-copy").title, "");
+  assert.equal(p.e("weekly-copy").attributes["data-tooltip"], "");
 });
 
 test("schedule auto recovery notice appears once and ignores stale notices", async () => {

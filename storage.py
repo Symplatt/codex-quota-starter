@@ -319,10 +319,24 @@ class Store:
         rows = db.execute("SELECT value FROM state WHERE key LIKE 'guard:%'").fetchall()
         return max((float(json.loads(row[0])) for row in rows), default=0)
 
+    def guard_blocks(self, cycle, now, db=None):
+        if db is None:
+            with self.connect() as connection:
+                return self.guard_blocks(cycle, now, connection)
+        if now >= self.guard_until(db):
+            return False
+        if cycle.startswith("weekly:"):
+            recent = db.execute(
+                "SELECT status FROM attempts WHERE started >= ? ORDER BY id DESC",
+                (now - WINDOW - 120,),
+            ).fetchall()
+            return any(row[0] != "completed" for row in recent)
+        return True
+
     def claim(self, account, cycle, now, detail, schedule_id=None):
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            if now < self.guard_until(db):
+            if self.guard_blocks(cycle, now, db):
                 return None
             if db.execute("SELECT 1 FROM claims WHERE cycle=?", (cycle,)).fetchone():
                 return None
@@ -338,6 +352,11 @@ class Store:
             )
             attempt = cursor.lastrowid
             db.execute("INSERT INTO claims VALUES (?,?,?)", (account, cycle, attempt))
+            weekly_cycle = (detail.get("before") or {}).get("weeklyCycle")
+            if weekly_cycle:
+                db.execute(
+                    "INSERT OR IGNORE INTO claims VALUES (?,?,?)", (account, weekly_cycle, attempt)
+                )
             if schedule:
                 schedule.update(status="submitted", attemptId=attempt, submittedAt=now)
                 db.execute("UPDATE state SET value=? WHERE key='schedule'", (json.dumps(schedule),))
