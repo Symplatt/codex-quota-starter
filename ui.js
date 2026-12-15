@@ -967,7 +967,7 @@ function showChartTooltip(at, statistics, x, y, slope) {
   $("tooltip-statistics").textContent = statistics;
   const weekly = $("chart-quota").value === "secondaryRemaining";
   const rate = Number.isFinite(slope)
-    ? Number((-slope * (weekly ? 3600 : 60)).toFixed(4)) + (weekly ? "%/小时" : "%/分钟")
+    ? Number((-slope * (weekly ? 3600 : 60)).toFixed(1)) + (weekly ? "%\u2009/\u2009h" : "%\u2009/\u2009min")
     : "—";
   $("tooltip-speed").textContent = "速度：" + rate;
   tip.hidden = false;

@@ -1635,6 +1635,23 @@ test("planning sample and endpoint tooltips show reference minus remaining at th
   }
 });
 
+test("tooltip speed uses at most one decimal and spaced units", () => {
+  const p = setup();
+  p.run('$("chart-tooltip"); $("chart-quota"); $("tooltip-speed");');
+  const tip = p.e("chart-tooltip");
+  tip.style = {};
+  tip.getBoundingClientRect = () => ({ width: 200, height: 60 });
+  p.run("globalThis.window={innerWidth:1200,innerHeight:900};");
+  p.e("chart-quota").value = "primaryRemaining";
+  p.run("showChartTooltip(0, '', 10, 10, -0.02074)");
+  assert.equal(p.e("tooltip-speed").textContent, "速度：1.2% / min");
+  p.e("chart-quota").value = "secondaryRemaining";
+  p.run("showChartTooltip(0, '', 10, 10, -0.0005)");
+  assert.equal(p.e("tooltip-speed").textContent, "速度：1.8% / h");
+  p.run("showChartTooltip(0, '', 10, 10, null)");
+  assert.equal(p.e("tooltip-speed").textContent, "速度：—");
+});
+
 test("sample hover uses Euclidean screen distance across steep drops and SVG scaling", async () => {
   for (const weekly of [false, true]) {
     for (const planning of [false, true]) {
