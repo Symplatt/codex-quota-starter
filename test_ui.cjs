@@ -1630,7 +1630,7 @@ test("planning sample and endpoint tooltips show reference minus remaining at th
       p.e("chart-mode").value = "history";
       p.run("renderChart()");
       svg.children.find((n) => n.attributes.class === "chart-hit").events.focus();
-      assert.equal(p.e("tooltip-statistics").textContent, `剩余：${value}% 无连续检测，变化未知`);
+      assert.equal(p.e("tooltip-statistics").textContent, `剩余：${value}%`);
     }
   }
 });

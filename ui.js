@@ -1161,15 +1161,9 @@ function renderChart() {
     let selected = points.length - 1;
     const showPoint = (index, event) => {
       selected = index;
-      const point = points[index],
-        delta = point.delta;
-      const change =
-        delta === null
-          ? "无连续检测，变化未知"
-          : `(${delta > 0 ? "+" : ""}${Number(delta.toFixed(4))}%)`;
+      const point = points[index];
       const statistics =
         remainingLabel(point.sampledAt, Number(point.value.toFixed(2))) +
-        (planning ? "" : " " + change) +
         (point.synthetic ? " · 补全估算" : "");
       const bounds = svg.getBoundingClientRect();
       hit.setAttribute("aria-label", time(point.sampledAt) + " " + statistics);
