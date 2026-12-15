@@ -969,7 +969,7 @@ function showChartTooltip(at, statistics, x, y, slope) {
   const rate = Number.isFinite(slope)
     ? Number((-slope * (weekly ? 3600 : 60)).toFixed(4)) + (weekly ? "%/小时" : "%/分钟")
     : "—";
-  $("tooltip-speed").textContent = "消耗速度：" + rate;
+  $("tooltip-speed").textContent = "速度：" + rate;
   tip.hidden = false;
   const bounds = tip.getBoundingClientRect();
   tip.style.left = Math.max(12, Math.min(x + 12, window.innerWidth - bounds.width - 12)) + "px";
@@ -1142,10 +1142,10 @@ function renderChart() {
     );
   }
   const remainingLabel = (at, value) => {
-    if (!planning) return "剩余 " + value + "%";
+    if (!planning) return "剩余：" + value + "%";
     const reference = Math.max(0, Math.min(100, ((end - at) / duration) * 100));
     const difference = Number((reference - value).toFixed(1));
-    return "剩余" + value + "% (" + (difference > 0 ? "+" : "") + difference + "%)";
+    return "剩余：" + value + "% (" + (difference > 0 ? "+" : "") + difference + "%)";
   };
   if (points.length) {
     svg.append(svgPart("path", { d: chartPath(points, x, y), class: "chart-line" }));
@@ -1242,7 +1242,7 @@ function renderChart() {
         : 0.5;
       const at = start + ratio * duration;
       const remaining = Number((100 * (1 - ratio)).toFixed(1));
-      const statistics = "平均消耗参考 · 剩余 " + remaining + "%";
+      const statistics = "平均消耗参考 · 剩余：" + remaining + "%";
       paceHit.setAttribute("aria-label", time(at) + " " + statistics);
       showChartTooltip(
         at,

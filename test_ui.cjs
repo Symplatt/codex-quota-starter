@@ -1621,16 +1621,16 @@ test("planning sample and endpoint tooltips show reference minus remaining at th
       p.run("renderChart()");
       const sample = svg.children.find((n) => n.attributes.class === "chart-hit");
       sample.events.focus();
-      assert.equal(p.e("tooltip-statistics").textContent, `剩余${value}% (${expected}%)`);
+      assert.equal(p.e("tooltip-statistics").textContent, `剩余：${value}% (${expected}%)`);
       const endpoint = svg.children.find((n) => n.attributes.class === "chart-hit chart-end-hit");
       endpoint.events.focus();
-      assert.equal(p.e("tooltip-statistics").textContent, `剩余${value}% (${expected}%)`);
+      assert.equal(p.e("tooltip-statistics").textContent, `剩余：${value}% (${expected}%)`);
       svg.children.find((n) => n.attributes.class === "chart-hit chart-start-hit").events.focus();
-      assert.equal(p.e("tooltip-statistics").textContent, "剩余100% (0%)");
+      assert.equal(p.e("tooltip-statistics").textContent, "剩余：100% (0%)");
       p.e("chart-mode").value = "history";
       p.run("renderChart()");
       svg.children.find((n) => n.attributes.class === "chart-hit").events.focus();
-      assert.equal(p.e("tooltip-statistics").textContent, `剩余 ${value}% 无连续检测，变化未知`);
+      assert.equal(p.e("tooltip-statistics").textContent, `剩余：${value}% 无连续检测，变化未知`);
     }
   }
 });
@@ -1691,7 +1691,7 @@ test("sample hover uses Euclidean screen distance across steep drops and SVG sca
         if (!weekly) {
           hit.events.pointermove({ clientX: zero.clientX, clientY: full.clientY });
           assert.equal(tip.hidden, false);
-          assert.match(p.e("tooltip-statistics").textContent, /剩余 ?100%/);
+          assert.match(p.e("tooltip-statistics").textContent, /剩余：100%/);
         }
       }
     }
