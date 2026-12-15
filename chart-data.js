@@ -95,21 +95,28 @@
   function chartScale(plotHeight) {
     return { low: 0, high: 100, step: plotHeight < 200 ? 20 : 10 };
   }
+  function chartSlope(points, i) {
+    const slope = (a, b) => (b.value - a.value) / (b.at - a.at);
+
+    const a = points[i - 1],
+      b = points[i],
+      c = points[i + 1];
+    const before = a && b.delta !== null && !b.linear ? slope(a, b) : null,
+      after = c && c.delta !== null && !c.linear ? slope(b, c) : null;
+    if (before === null && after === null) {
+      if (a && b.linear && b.delta !== null) return slope(a, b);
+      if (c && c.linear && c.delta !== null) return slope(b, c);
+      return null;
+    }
+    if (before === null) return after;
+    if (after === null) return before;
+    return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
+  }
   function chartPath(points, x, y) {
     const commands = [];
     // Monotone Hermite interpolation passes through every measurement. Opposing
     // slopes flatten at the sample, so smoothing cannot invent overshoot or hide drops.
-    const slope = (a, b) => (b.value - a.value) / (b.at - a.at);
-    const tangent = (i) => {
-      const a = points[i - 1],
-        b = points[i],
-        c = points[i + 1];
-      const before = a && b.delta !== null && !b.linear ? slope(a, b) : null,
-        after = c && c.delta !== null && !c.linear ? slope(b, c) : null;
-      if (before === null) return after || 0;
-      if (after === null) return before;
-      return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
-    };
+    const tangent = (i) => chartSlope(points, i) ?? 0;
     for (let i = 0; i < points.length; i++) {
       const a = points[i - 1],
         b = points[i],
@@ -131,7 +138,7 @@
     }
     return commands.join(" ");
   }
-  const charts = Object.freeze({ chartData, chartScale, chartPath });
+  const charts = Object.freeze({ chartData, chartScale, chartPath, chartSlope });
   if (typeof module !== "undefined" && module.exports) module.exports = charts;
   else globalThis.QuotaCharts = charts;
 })();

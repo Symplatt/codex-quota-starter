@@ -961,10 +961,15 @@ function fitChartCard() {
 function hideChartTooltip() {
   $("chart-tooltip").hidden = true;
 }
-function showChartTooltip(at, statistics, x, y) {
+function showChartTooltip(at, statistics, x, y, slope) {
   const tip = $("chart-tooltip");
   $("tooltip-time").textContent = time(at);
   $("tooltip-statistics").textContent = statistics;
+  const weekly = $("chart-quota").value === "secondaryRemaining";
+  const rate = Number.isFinite(slope)
+    ? Number((-slope * (weekly ? 3600 : 60)).toFixed(4)) + (weekly ? "%/小时" : "%/分钟")
+    : "—";
+  $("tooltip-speed").textContent = "消耗速度：" + rate;
   tip.hidden = false;
   const bounds = tip.getBoundingClientRect();
   tip.style.left = Math.max(12, Math.min(x + 12, window.innerWidth - bounds.width - 12)) + "px";
@@ -1161,11 +1166,7 @@ function renderChart() {
       const change =
         delta === null
           ? "无连续检测，变化未知"
-          : delta < 0
-            ? "消耗 " + (-delta).toFixed(0) + " 个百分点"
-            : delta > 0
-              ? "恢复 " + delta.toFixed(0) + " 个百分点"
-              : "无变化";
+          : `(${delta > 0 ? "+" : ""}${Number(delta.toFixed(4))}%)`;
       const statistics =
         remainingLabel(point.sampledAt, Number(point.value.toFixed(2))) +
         (planning ? "" : " " + change) +
@@ -1177,6 +1178,7 @@ function renderChart() {
         statistics,
         event?.clientX ?? bounds.left + (x(point.at) / width) * bounds.width,
         event?.clientY ?? bounds.top + (y(point.value) / height) * bounds.height,
+        QuotaCharts.chartSlope(points, index),
       );
     };
     hit.addEventListener("pointermove", (event) => {
@@ -1247,6 +1249,7 @@ function renderChart() {
         statistics,
         event?.clientX ?? bounds.left + (x(at) / width) * bounds.width,
         event?.clientY ?? bounds.top + (y(remaining) / height) * bounds.height,
+        -100 / duration,
       );
     };
     paceHit.addEventListener("pointerenter", showPace);
@@ -1280,7 +1283,9 @@ function renderChart() {
           hideChartTooltip();
           return;
         }
-        showChartTooltip(sampleTime, label, screenX, screenY);
+        const index = kind === "end" ? points.length - 1 : 0;
+        const slope = points[index]?.at === at ? QuotaCharts.chartSlope(points, index) : null;
+        showChartTooltip(sampleTime, label, screenX, screenY, slope);
       };
       hit.addEventListener("pointerenter", show);
       hit.addEventListener("pointermove", show);
