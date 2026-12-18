@@ -1,7 +1,7 @@
 /* Pure chart calculations, shared by the browser and regression tests. */
 (() => {
   "use strict";
-  function chartData(history, start, end, key, planning = false, fills = []) {
+  function chartData(history, start, end, key, planning = false, fills = [], origin = NaN) {
     // A 60-second wait plus detection time can skip a minute bucket.
     const primaryMaxInterval = 90;
     const weekly = key === "secondaryRemaining";
@@ -35,7 +35,7 @@
             };
           continue;
         }
-        if (samples.has(bucket)) continue;
+        if (samples.has(bucket) || sampledAt === origin) continue;
         const at = weekly ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
         samples.set(bucket, {
           at,
@@ -50,12 +50,40 @@
     }
     const points = [...samples.values()].sort((a, b) => a.bucket - b.bucket);
     if (cycleStart) points.unshift(cycleStart);
+    // Keep the reset independent of minute/hour aggregation, even when
+    // automatic gap filling is disabled. Never invent a second full read.
+    if (origin >= start && origin <= end && !cycleStart) {
+      const next = points.findIndex((p) => !p.synthetic && p.checkedAt >= origin);
+      const first = points[next];
+      if (first && first.value < 100 && first.checkedAt > origin) {
+        if (first.at <= origin) {
+          first.at = first.sampledAt = first.checkedAt;
+          if (weekly) first.bucket = Math.ceil(first.checkedAt / 3600) - 1;
+        }
+        let insert = next;
+        while (insert && points[insert - 1].checkedAt >= origin) insert--;
+        const prior = points[insert - 1];
+        if (prior && prior.at >= origin) prior.at = prior.checkedAt;
+        points.splice(insert, 0, {
+          at: origin,
+          sampledAt: origin,
+          checkedAt: origin,
+          bucket: weekly ? Math.ceil(origin / 3600) - 1 : Math.floor(origin / 60),
+          value: 100,
+          synthetic: true,
+          linear: true,
+          reset: true,
+        });
+      }
+    }
     for (let i = 0; i < points.length; i++) {
       const previous = points[i - 1],
         point = points[i];
       const elapsed = point.checkedAt - previous?.checkedAt;
       const continuous = weekly
-        ? previous && point.bucket - previous.bucket === 1
+        ? previous &&
+          (point.bucket - previous.bucket === 1 ||
+            ((previous.reset || point.reset) && point.bucket === previous.bucket))
         : elapsed > 0 && elapsed <= primaryMaxInterval;
       if (previous?.synthetic) point.linear = true;
       point.delta = continuous ? point.value - previous.value : null;
@@ -90,7 +118,59 @@
       }
       result.push(point);
     }
+    extendToCorners(result);
     return result;
+  }
+  // Use plotted coordinates here: hourly buckets and the clipped last
+  // hour can differ from stored timestamps. Also covers older linear fills.
+  function extendToCorners(points) {
+    for (let i = 1; i < points.length - 2; i++) {
+      const before = points[i - 1],
+        left = points[i];
+      if (before.synthetic || left.synthetic || left.delta === null) continue;
+      let j = i + 1;
+      while (points[j]?.synthetic && !points[j].reset) j++;
+      const right = points[j],
+        after = points[j + 1];
+      if (
+        j === i + 1 ||
+        !after ||
+        right.synthetic ||
+        after.synthetic ||
+        after.delta === null ||
+        points.slice(i + 1, j + 1).some((p) => p.delta === null)
+      )
+        continue;
+      const flatLeft = left.value === before.value;
+      if (flatLeft === (right.value === after.value)) continue;
+      const [a, b] = flatLeft ? [right, after] : [before, left];
+      const flat = flatLeft ? left.value : right.value;
+      const slope = (b.value - a.value) / (b.at - a.at);
+      const cross = a.at + (flat - a.value) / slope;
+      if (!(left.at < cross && cross < right.at)) continue;
+      let k = i + 1;
+      while (points[k].at < cross) k++;
+      if (points[k].at !== cross) {
+        points.splice(k, 0, {
+          at: cross,
+          sampledAt: cross,
+          value: flat,
+          synthetic: true,
+          linear: true,
+        });
+        j++;
+      }
+      for (let n = i + 1; n <= j; n++) {
+        const p = points[n];
+        if (n < j)
+          p.value = (flatLeft ? p.at <= cross : p.at >= cross)
+            ? flat
+            : a.value + (p.at - a.at) * slope;
+        p.delta = p.value - points[n - 1].value;
+        p.linear = true;
+      }
+      i = j - 1;
+    }
   }
   function chartScale(plotHeight) {
     return { low: 0, high: 100, step: plotHeight < 200 ? 20 : 10 };

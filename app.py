@@ -256,8 +256,12 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                         raise ValueError("设置开关必须是布尔值")
                     enabled = body["enabled"]
                     if self.path.endswith("/auto-fill"):
-                        engine.store.set("autoFill", enabled)
+                        was_enabled = engine.store.get("autoFill", False)
+                        current = engine.store.get("current") or {}
                         message = "已开启自动补全缺失" if enabled else "已关闭自动补全缺失"
+                        if enabled and not was_enabled and current.get("account"):
+                            message += "，" + statistics.fill_all(current["account"])["message"]
+                        engine.store.set("autoFill", enabled)
                     elif self.path.endswith("/delay-error-banner"):
                         engine.store.set("delayErrorBanner", enabled)
                         message = "已开启延迟错误提示" if enabled else "已关闭延迟错误提示"

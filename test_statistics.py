@@ -180,6 +180,17 @@ class StatisticsTests(unittest.TestCase):
         stats.apply(data)
         self.assertEqual(stats.fills()[0]["points"], data["fills"][0]["points"])
 
+    def test_gap_joins_plateau_to_slope_in_both_directions(self):
+        for values, expected in [([80, 80, 65, 55], [80, 75]), ([55, 65, 80, 80], [75, 80])]:
+            self.store.set("current", {"account": "A"})
+            for offset, value in zip((300, 240, 60, 0), values, strict=True):
+                self.store.sample(
+                    "A", {"primary": {"usedPercent": 100 - value}}, self.now[0] - offset
+                )
+            stats = Statistics(self.store)
+            stats.fill_all("A")
+            self.assertEqual([v for _, v in stats.fills()[0]["points"]], expected)
+
     def test_leading_plateau_with_gaps_extends_to_left_edge(self):
         self.store.set("current", {"account": "A"})
         now = self.now[0]

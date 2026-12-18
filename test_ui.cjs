@@ -1714,3 +1714,93 @@ test("sample hover uses Euclidean screen distance across steep drops and SVG sca
     }
   }
 });
+
+test("gap corners preserve both slopes between samples in either direction", () => {
+  for (const key of ["primaryRemaining", "secondaryRemaining"]) {
+    const step = key === "primaryRemaining" ? 60 : 3600;
+    for (const planning of [false, true]) {
+      for (const values of [
+        [80, 80, 65, 55],
+        [55, 65, 80, 80],
+        [20, 20, 35, 45],
+        [45, 35, 20, 20],
+      ]) {
+        const history = [1, 2, 5, 6].map((i, n) => ({ minute: i * step, [key]: values[n] }));
+        const fills = [
+          {
+            key,
+            planning,
+            start: step * 2,
+            end: step * 5,
+            points: [
+              [3 * step, 70],
+              [4 * step, 70],
+            ],
+          },
+        ];
+        const points = charts.chartData(history, 0, 7 * step, key, planning, fills);
+        const flat = values[0] === values[1] ? values[0] : values[3];
+        assert.equal(points.find((p) => p.at === 3.5 * step).value, flat);
+        assert.deepEqual(
+          points.filter((p) => !p.synthetic).map((p) => p.value),
+          values,
+        );
+        assert.equal(
+          points.find((p) => p.at === 3 * step).value,
+          values[0] === flat ? flat : (values[1] + values[2] * 2) / 3,
+        );
+      }
+    }
+  }
+});
+
+test("reset survives a consumed first read in the same bucket without auto-fill", () => {
+  for (const key of ["primaryRemaining", "secondaryRemaining"]) {
+    for (const planning of [false, true]) {
+      const chart = (value) =>
+        charts.chartData(
+          [{ minute: 3600, checkedAt: 3620, [key]: value }],
+          planning ? 3610 : 0,
+          3660,
+          key,
+          planning,
+          [],
+          3610,
+        );
+      const points = chart(96);
+      assert.deepEqual(
+        points.map((p) => p.value),
+        [100, 96],
+      );
+      assert.equal(points[0].at, 3610);
+      assert.equal(points[1].delta, -4);
+      assert.equal(chart(100).length, 1);
+    }
+  }
+});
+
+test("planning turns outrank the reference line only near the corner", async () => {
+  const p = setup(),
+    s = status(),
+    now = 1800000000;
+  p.c.Date.now = () => now * 1000;
+  s.current.primary.resetsAt = now + 3600;
+  s.quotaHistory = [50, 50, 40].map((primaryRemaining, i) => ({
+    minute: now - 5400 + (i - 1) * 60,
+    primaryRemaining,
+  }));
+  await p.respond(s);
+  p.e("chart-mode").value = "plan";
+  p.run("globalThis.window={innerWidth:1200,innerHeight:900}; fitChartCard=()=>{};");
+  const svg = p.e("quota-chart-svg"),
+    tip = p.e("chart-tooltip");
+  svg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 960, height: 180 });
+  tip.getBoundingClientRect = () => ({ width: 200, height: 60 });
+  tip.style = {};
+  p.run("renderChart()");
+  const pace = svg.children.find((n) => n.attributes.class === "chart-pace-hit");
+  pace.events.pointermove({ clientX: 493, clientY: 83.5 });
+  assert.match(p.e("tooltip-statistics").textContent, /^剩余：50%/);
+  pace.events.pointermove({ clientX: 510, clientY: 86 });
+  assert.match(p.e("tooltip-statistics").textContent, /平均消耗参考/);
+});

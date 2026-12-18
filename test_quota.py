@@ -541,6 +541,22 @@ class HTTPTests(unittest.TestCase):
         c.close()
         return result
 
+    def test_enable_auto_fill_immediately_once(self):
+        store = self.engine.store
+        store.set("current", {"account": "toggle"})
+        store.set("autoFill", False)
+        _, page = self.request("GET", "/")
+        headers = {"Origin": "http://127.0.0.1:18769", "X-Quota-Token": csrf_token(page)}
+        from unittest.mock import patch
+
+        with patch("app.Statistics.fill_all", return_value={"message": "ok"}) as fill:
+            for enabled in (True, True, False):
+                code, _ = self.request(
+                    "POST", "/api/settings/auto-fill", headers, json.dumps({"enabled": enabled})
+                )
+                self.assertEqual(code, 200)
+            fill.assert_called_once_with("toggle")
+
     def test_statistics_routes_validate_session_and_import_atomically(self):
         store = self.engine.store
         store.set("current", {"account": "statistics-route-test"})

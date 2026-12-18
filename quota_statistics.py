@@ -12,6 +12,37 @@ def number(value):
     return type(value) in (int, float) and math.isfinite(value)
 
 
+def gap_points(points, index, step, weekly):
+    left, right = points[index : index + 2]
+    span = right[1] - left[1]
+    count = max(2, math.ceil(span / step))
+    stamps = [left[1] + span * i / count for i in range(1, count)]
+    if index and index + 2 < len(points):
+        before, after = points[index - 1], points[index + 2]
+        if connected(before, left, weekly) and connected(right, after, weekly):
+            flat_left = before[2] == left[2]
+            if flat_left != (right[2] == after[2]):
+                a, b = (right, after) if flat_left else (before, left)
+                flat = left[2] if flat_left else right[2]
+                slope = (b[2] - a[2]) / (b[1] - a[1])
+                cross = a[1] + (flat - a[2]) / slope
+                if left[1] < cross < right[1]:
+                    return [
+                        [
+                            at,
+                            flat
+                            if (at <= cross if flat_left else at >= cross)
+                            else a[2] + (at - a[1]) * slope,
+                        ]
+                        for at in stamps
+                    ]
+    return [[at, left[2] + (right[2] - left[2]) * i / count] for i, at in enumerate(stamps, 1)]
+
+
+def connected(left, right, weekly):
+    return right[0] == left[0] + 1 if weekly else 0 < right[3] - left[3] <= 90
+
+
 class Statistics:
     def __init__(self, store):
         self.store = store
@@ -142,8 +173,8 @@ class Statistics:
                     continue
                 first = points[0]
                 leading = not planning
-                for left, right in zip(points, points[1:], strict=False):
-                    continuous = right[0] == left[0] + 1 if weekly else 0 < right[3] - left[3] <= 90
+                for index, right in enumerate(points[1:]):
+                    left = points[index]
                     # Equal endpoints across a missing interval are filled flat
                     # below, so that gap must not discard the leading plateau.
                     leading = leading and right[2] == first[2]
@@ -167,15 +198,8 @@ class Statistics:
                             )
                         )
                         leading = False
-                    if not continuous:
-                        count = max(2, math.ceil((right[1] - left[1]) / step))
-                        estimates = [
-                            [
-                                left[1] + (right[1] - left[1]) * i / count,
-                                left[2] + (right[2] - left[2]) * i / count,
-                            ]
-                            for i in range(1, count)
-                        ]
+                    if not connected(left, right, weekly):
+                        estimates = gap_points(points, index, step, weekly)
                         fills.append(
                             dict(
                                 key=key,

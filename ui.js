@@ -967,7 +967,8 @@ function showChartTooltip(at, statistics, x, y, slope) {
   $("tooltip-statistics").textContent = statistics;
   const weekly = $("chart-quota").value === "secondaryRemaining";
   const rate = Number.isFinite(slope)
-    ? Number((-slope * (weekly ? 3600 : 60)).toFixed(1)) + (weekly ? "%\u2009/\u2009h" : "%\u2009/\u2009min")
+    ? Number((-slope * (weekly ? 3600 : 60)).toFixed(1)) +
+      (weekly ? "%\u2009/\u2009h" : "%\u2009/\u2009min")
     : "—";
   $("tooltip-speed").textContent = "速度：" + rate;
   tip.hidden = false;
@@ -988,8 +989,10 @@ function renderChart() {
     duration = weekly ? 7 * 86400 : 5 * 3600,
     now = Date.now() / 1000,
     minute = Math.floor(now / 60) * 60,
-    reset = planning ? planningResetAt(weekly, now) : null,
-    end = reset ?? minute,
+    cycleEnd = planningResetAt(weekly, now),
+    origin = (cycleEnd ?? NaN) - duration,
+    reset = planning ? cycleEnd : null,
+    end = reset ?? (origin >= minute ? now : minute),
     start = end - duration;
   const points =
     planning && reset === null
@@ -1001,6 +1004,7 @@ function renderChart() {
           key,
           planning,
           snapshot?.quotaFills || [],
+          origin,
         );
   const height = Math.max(60, $("quota-chart").clientHeight || 180),
     width = Math.max(280, $("quota-chart").clientWidth || 960),
@@ -1147,6 +1151,7 @@ function renderChart() {
     const difference = Number((reference - value).toFixed(1));
     return "剩余：" + value + "% (" + (difference > 0 ? "+" : "") + difference + "%)";
   };
+  let showCorner;
   if (points.length) {
     svg.append(svgPart("path", { d: chartPath(points, x, y), class: "chart-line" }));
     const hit = svgPart("rect", {
@@ -1175,7 +1180,7 @@ function renderChart() {
         QuotaCharts.chartSlope(points, index),
       );
     };
-    hit.addEventListener("pointermove", (event) => {
+    const nearestPoint = (event, cornersOnly) => {
       const bounds = svg.getBoundingClientRect();
       // Hit testing uses screen pixels on both axes so SVG resizing cannot
       // turn the circular hover area into a tall strip around a timestamp.
@@ -1183,6 +1188,16 @@ function renderChart() {
         distance = 8;
       for (let i = 0; i < points.length; i++) {
         const point = points[i];
+        if (cornersOnly) {
+          const next = points[i + 1];
+          if (
+            !next ||
+            point.delta === null ||
+            next.delta === null ||
+            (point.delta === 0) === (next.delta === 0)
+          )
+            continue;
+        }
         const candidate = Math.hypot(
           event.clientX - (bounds.left + (x(point.at) / width) * bounds.width),
           event.clientY - (bounds.top + (y(point.value) / height) * bounds.height),
@@ -1192,6 +1207,17 @@ function renderChart() {
           distance = candidate;
         }
       }
+      return nearest;
+    };
+    showCorner = (event) => {
+      const index = nearestPoint(event, true);
+      if (index < 0) return false;
+      showPoint(index, event);
+      return true;
+    };
+    hit.addEventListener("pointermove", (event) => {
+      if (planning && showCorner(event)) return;
+      const nearest = nearestPoint(event, false);
       if (nearest >= 0) showPoint(nearest, event);
       else hideChartTooltip();
     });
@@ -1212,8 +1238,7 @@ function renderChart() {
     svg.append(hit);
   }
   if (planning) {
-    // Append above the sample hit area so it cannot intercept the
-    // reference line, including its future portion without samples.
+    // Only turns between flat and sloped segments outrank the reference line.
     const paceHit = svgPart("line", {
       x1: left,
       x2: right,
@@ -1227,6 +1252,7 @@ function renderChart() {
       "pointer-events": "stroke",
     });
     const showPace = (event) => {
+      if (event && showCorner?.(event)) return;
       const bounds = svg.getBoundingClientRect();
       const ratio = event
         ? Math.max(
@@ -1302,7 +1328,7 @@ function renderChart() {
   $("chart-empty").hidden = points.length > 0;
   $("chart-empty").textContent = history.length ? "所选范围暂无额度数据" : "等待额度检测";
   const description = points.length
-    ? `已记录 ${points.length} ${weekly ? "小时" : "分钟"} · 消耗 ${Number(consumed.toFixed(0))} 个百分点 · 恢复 ${Number(recovered.toFixed(0))} 个百分点`
+    ? `已记录 ${points.filter((point) => !point.synthetic).length} ${weekly ? "小时" : "分钟"} · 消耗 ${Number(consumed.toFixed(0))} 个百分点 · 恢复 ${Number(recovered.toFixed(0))} 个百分点`
     : "未检测时留空";
   svg.setAttribute("aria-label", "Codex" + (weekly ? "周" : "五小时") + "额度变化，" + description);
 }
