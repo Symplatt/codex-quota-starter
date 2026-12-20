@@ -15,8 +15,27 @@ $sameVersion = (Test-Path -LiteralPath $installedVersionFile) -and
 $preserveDisabled = $sameVersion -and $oldTask -and (-not $oldTask.Settings.Enabled)
 $files = @(& $python -X utf8 (Join-Path $source 'release_manifest.py') --install)
 if ($LASTEXITCODE -ne 0 -or $files.Count -eq 0) { throw 'Could not validate release installation files.' }
+$previousManifest = Join-Path $destination 'release_manifest.json'
+$retired = @()
+if (Test-Path -LiteralPath $previousManifest -PathType Leaf) {
+    # Limit cleanup to top-level program modules owned by the previous release.
+    $previous = Get-Content -LiteralPath $previousManifest -Raw -Encoding UTF8 | ConvertFrom-Json
+    $retired = @($previous.install | Where-Object {
+        $_ -is [string] -and $_ -match '^[a-z0-9_-]+\.(py|js)$' -and $_ -notin $files
+    })
+}
 if (Test-Path -LiteralPath (Join-Path $destination 'Stop.ps1')) { & (Join-Path $destination 'Stop.ps1') }
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
+foreach ($file in $retired) {
+    $obsolete = Join-Path $destination $file
+    if (Test-Path -LiteralPath $obsolete -PathType Leaf) { Remove-Item -LiteralPath $obsolete }
+    $cache = Join-Path $destination '__pycache__'
+    if ($file -like '*.py' -and (Test-Path -LiteralPath $cache -PathType Container) -and
+        -not ((Get-Item -LiteralPath $cache).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        $stem = [IO.Path]::GetFileNameWithoutExtension($file)
+        Get-ChildItem -LiteralPath $cache -File -Filter "$stem.*.pyc" | Remove-Item
+    }
+}
 foreach ($file in $files) {
     $targetFile = Join-Path $destination $file
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $targetFile) | Out-Null

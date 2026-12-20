@@ -1761,12 +1761,6 @@ html {
   top: 0;
   background: #fff;
 }
-.activity-table th:first-child {
-  width: 175px;
-}
-.activity-table th:nth-child(2) {
-  width: 145px;
-}
 .activity-table td:first-child {
   font-variant-numeric: tabular-nums;
 }
@@ -2807,8 +2801,10 @@ html {
 .activity-table th:first-child {
   width: 175px;
 }
-.activity-table th:nth-child(2) {
-  width: 145px;
+.activity-table th:nth-child(2),
+.activity-table td:nth-child(2) {
+  width: calc(12em + 20px);
+  min-width: calc(12em + 20px);
 }
 #activity-panel td:first-child {
   font-variant-numeric: tabular-nums;
@@ -2847,7 +2843,6 @@ html {
     scroll-behavior: auto;
   }
 }
-/* Preset jobs use the same card spacing, typography and muted green. */
 .panel,
 .schedule-row {
   scroll-margin-top: var(--card-gap);
@@ -2859,117 +2854,7 @@ html {
 .timeline-rail:after {
   right: -6.343px;
 }
-.task-actions {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-  flex-wrap: wrap;
-}
-.task-actions button,
-.task-path-row button {
-  padding: 7px 12px;
-  font-size: 13px;
-  white-space: nowrap;
-}
-.task-empty {
-  margin: 0;
-  padding: 28px 0;
-  color: #819087;
-  text-align: center;
-  font-size: 14px;
-}
-.task-subtitle {
-  margin: 6px 0 0;
-  font-size: 12px;
-}
-#task-count {
-  text-align: right;
-}
-.task-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 170px 190px 86px calc(var(--task-action-width) * 2 + 12px);
-  gap: 12px;
-  align-items: center;
-  padding: 18px 0;
-  border-top: 1px solid #edf0e9;
-}
-.task-row:first-child {
-  border-top: 0;
-  padding-top: 0;
-}
-.task-row:last-child {
-  padding-bottom: 0;
-}
-.task-name {
-  font-size: 14px;
-  font-weight: 600;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.task-model,
-.task-plan {
-  font-size: 12px;
-  line-height: 1.8;
-  color: #54765f;
-  overflow-wrap: anywhere;
-}
-.task-status {
-  font-size: 12px;
-  border-radius: 20px;
-  padding: 5px 10px;
-  white-space: nowrap;
-  justify-self: end;
-  background: #f0f3ed;
-  color: #718274;
-}
-.task-status[data-state="running"] {
-  background: #e8f0e3;
-  color: #42663f;
-}
-.task-status[data-state="completed"] {
-  background: #e7f0e8;
-  color: #315c43;
-}
-.task-status[data-state="failed"] {
-  background: #f9eee9;
-  color: #a0634a;
-}
-.task-row-actions {
-  display: flex;
-  gap: 12px;
-  justify-content: flex-end;
-  justify-self: end;
-}
-.task-row-actions button {
-  border: 0;
-  background: transparent;
-  padding: 5px 0;
-  font-size: 13px;
-  color: #54765f;
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-.task-row-actions .task-delete-button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  padding: 0;
-}
-.task-delete-button svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.task-delete-button:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-dialog.task-dialog {
+dialog.import-dialog {
   width: min(720px, calc(100vw - 32px));
   max-height: calc(100dvh - 40px);
   padding: 26px;
@@ -2978,229 +2863,35 @@ dialog.task-dialog {
   color: #203b34;
   overflow: auto;
 }
-.task-dialog::backdrop {
+.import-dialog::backdrop {
   background: #1b332c55;
 }
-.task-dialog-head {
+.import-dialog-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
   margin-bottom: 24px;
 }
-.task-dialog-head h2 {
+.import-dialog-head h2 {
   font-size: 18px;
   margin: 0;
 }
-.task-detail-heading {
-  display: flex;
-  align-items: stretch;
-  gap: 12px;
-  flex: 1;
-  min-width: 0;
-}
-.task-detail-heading h2 {
-  line-height: 24px;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.task-detail-status {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 24px;
-  padding: 0 10px;
-  font-size: 12px;
-  line-height: 1;
-  flex: none;
-}
-.task-dialog-head button {
-  font-size: 24px;
-  padding: 0 6px;
-  border: 0;
-  line-height: 1;
-  background: transparent;
-}
-.task-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 18px;
-}
-#task-form {
-  row-gap: 26px;
-}
-.task-form label {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 13px;
-  min-width: 0;
-}
-#task-form > label {
-  font-weight: 600;
-}
-.task-form input,
-.task-form textarea,
-.task-form select {
-  font: inherit;
-  font-size: 13px;
-  padding: 10px 12px;
-  border: 1px solid #d8e1d4;
-  border-radius: 8px;
-  background: #fff;
-  color: #203b34;
-  width: 100%;
-  min-width: 0;
-}
-.task-form input,
-.task-form textarea,
-.task-form select,
-.task-form button {
-  font-weight: 400;
-}
-.task-form input:focus-visible,
-.task-form textarea:focus-visible,
-.task-form select:focus-visible {
-  outline: 2px solid #a4b5a3;
-  outline-offset: 2px;
-}
-.task-form textarea {
-  resize: vertical;
-  line-height: 1.7;
-}
-.task-wide {
-  grid-column: 1 / -1;
-}
-.task-path-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.task-path-row input,
-.task-path-row textarea {
-  flex: 1;
-}
-.task-model-picker-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  font-size: 13px;
-  margin-bottom: 10px;
-}
-.task-model-picker-head button {
-  padding: 5px 10px;
-  font-size: 12px;
-}
-.task-model-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-.task-form .task-model-tag {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 12px;
-  border: 1px solid #d8e1d4;
-  border-radius: 20px;
-  cursor: pointer;
-  font-size: 13px;
-}
-.task-model-tag:has(input:checked) {
-  background: #edf3e8;
-  border-color: #91aa88;
-  color: #315c43;
-}
-.task-form .task-model-tag input {
-  width: 14px;
-  height: 14px;
-  padding: 0;
-  margin: 0;
-  accent-color: #54765f;
-}
-.task-form [hidden] {
-  display: none;
-}
-.task-hint {
-  margin: 0;
-  font-size: 12px;
-}
-.task-error {
-  color: #a0634a;
-  font-size: 13px;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.task-error:empty {
-  display: none;
-}
-.task-dialog-actions {
+.import-dialog-actions {
   display: flex;
   justify-content: flex-end;
   gap: 12px;
 }
-#import-conflict .task-dialog-actions {
+#import-conflict .import-dialog-actions {
   flex-wrap: wrap;
 }
-.task-dialog h3 {
-  font-size: 13px;
-  font-weight: 500;
-  margin: 22px 0 10px;
-}
-.task-dialog h3.task-text-heading {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.task-copy-feedback {
-  font-size: 12px;
-  font-weight: 400;
-}
-.task-dialog pre {
-  font: inherit;
-  font-size: 13px;
-  line-height: 1.8;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  padding: 16px;
-  background: #f7f9f5;
-  border-radius: 8px;
-  max-height: 300px;
-  overflow: auto;
-  margin: 0;
-}
-.task-detail-meta {
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  margin: 0;
-}
-.task-directory {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  margin: 0;
-}
-.task-directory[hidden] {
-  display: none;
-}
-.task-directory-path {
-  overflow-wrap: anywhere;
-  min-width: 0;
-}
-#task-detail-directory-select {
-  max-width: 100%;
-  font: inherit;
-  color: inherit;
-}
-.task-path-action {
+.installation-path-action {
   position: relative;
   display: inline-flex;
   flex: none;
   align-self: center;
 }
-.task-path-action button {
+.installation-path-action button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3212,10 +2903,10 @@ dialog.task-dialog {
   color: inherit;
   border-radius: 4px;
 }
-.task-path-action button:hover {
+.installation-path-action button:hover {
   background: #e5e9e3;
 }
-.task-path-action svg {
+.installation-path-action svg {
   width: 16px;
   height: 16px;
   fill: none;
@@ -3224,7 +2915,7 @@ dialog.task-dialog {
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.task-path-tooltip {
+.installation-path-tooltip {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
@@ -3240,8 +2931,8 @@ dialog.task-dialog {
   pointer-events: none;
   visibility: hidden;
 }
-.task-path-action:hover .task-path-tooltip,
-.task-path-action:focus-within .task-path-tooltip {
+.installation-path-action:hover .installation-path-tooltip,
+.installation-path-action:focus-within .installation-path-tooltip {
   visibility: visible;
 }
 .installation-directory {
@@ -3263,11 +2954,6 @@ dialog.task-dialog {
 .installation-directory svg {
   width: 1em;
   height: 1em;
-}
-#task-detail-progress {
-  font-size: 13px;
-  line-height: 1.8;
-  overflow-wrap: anywhere;
 }
 .page-nodes {
   position: fixed;
@@ -3345,46 +3031,8 @@ body.page-scrolled:before {
   }
 }
 @media (max-width: 700px) {
-  .task-row {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: 10px;
-  }
-  .task-row > :first-child {
-    grid-column: 1 / -1;
-  }
-  .task-row .task-model {
-    grid-column: 1 / -1;
-  }
-  .task-row .task-plan {
-    grid-column: 1 / -1;
-  }
-  .task-form {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .task-wide {
-    grid-column: auto;
-  }
-  dialog.task-dialog {
+  dialog.import-dialog {
     padding: 20px;
-  }
-  .task-path-row {
-    flex-wrap: wrap;
-  }
-  .task-path-row input,
-  .task-path-row textarea {
-    flex-basis: 100%;
-  }
-  .task-actions {
-    gap: 10px;
-    width: 100%;
-    justify-content: flex-end;
-  }
-  .task-row .task-status,
-  .task-row-actions {
-    grid-column: 1 / -1;
-  }
-  #task-count {
-    width: 100%;
   }
 }
 

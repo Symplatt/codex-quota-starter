@@ -376,7 +376,7 @@
         </div>
         <div class="small installation-directory">
           <span>安装路径：<span id="installation-path">—</span></span
-          ><span class="task-path-action"
+          ><span class="installation-path-action"
             ><button
               id="open-installation"
               type="button"
@@ -386,7 +386,7 @@
               <svg viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M3 7V5a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v1M3 7h18l-3 14H3z" />
               </svg></button
-            ><span id="installation-open-tooltip" class="task-path-tooltip" role="tooltip"
+            ><span id="installation-open-tooltip" class="installation-path-tooltip" role="tooltip"
               >打开目录</span
             ></span
           >
@@ -416,11 +416,11 @@
       <div class="feedback" id="schedule-feedback" role="status"></div>
       <div class="feedback" id="toast" role="status"></div>
     </div>
-    <dialog id="import-conflict" class="task-dialog" aria-labelledby="import-conflict-title">
+    <dialog id="import-conflict" class="import-dialog" aria-labelledby="import-conflict-title">
       <form method="dialog">
-        <div class="task-dialog-head"><h2 id="import-conflict-title">统计数据冲突</h2></div>
+        <div class="import-dialog-head"><h2 id="import-conflict-title">统计数据冲突</h2></div>
         <p id="import-conflict-message"></p>
-        <div class="task-dialog-actions">
+        <div class="import-dialog-actions">
           <button value="" autofocus>取消</button>
           <button value="existing">以已有数据为主</button>
           <button value="incoming" class="primary">以剪贴板为主</button>
@@ -441,6 +441,5 @@
     <script src="/ui.js"></script>
 
     <script src="/navigation.js"></script>
-    <script src="/tasks.js"></script>
   </body>
 </html>

@@ -555,7 +555,7 @@ class HTTPTests(unittest.TestCase):
                     "POST", "/api/settings/auto-fill", headers, json.dumps({"enabled": enabled})
                 )
                 self.assertEqual(code, 200)
-            fill.assert_called_once_with("toggle")
+            fill.assert_called_once_with("toggle", automatic=True)
 
     def test_statistics_routes_validate_session_and_import_atomically(self):
         store = self.engine.store

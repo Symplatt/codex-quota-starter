@@ -671,32 +671,6 @@ function activityText(event) {
     if (d.action === "check" || d.action === "reconnect") details.push("已提交，等待检测结果");
     if (d.result?.error) details.push("操作失败：" + d.result.error);
     if (d.action === "poll_while_paused") details.push(d.enabled ? "已开启" : "已关闭");
-  } else if (event.kind === "task") {
-    const taskActions = {
-      created: "创建预设任务",
-      edited: "修改预设任务",
-      started: "开始预设任务",
-      submitted: "提交预设任务",
-      session_started: "任务会话已启动",
-      sandbox_ready: "任务沙箱已就绪",
-      execution_step: "执行预设任务",
-      completed: "预设任务已完成",
-      failed: "预设任务失败",
-      cancelled: "预设任务已取消",
-      cancel_requested: "请求中断预设任务",
-      waiting: "预设任务继续等待",
-      recovered: "任务结果未知",
-      settings: "修改任务设置",
-      models: "检测任务模型",
-      deleted: "删除预设任务",
-      delete_failed: "任务文档删除失败",
-    };
-    name = taskActions[d.action] || "预设任务";
-    if (d.title) details.push("任务：" + d.title);
-    if (d.id) details.push("任务 ID：" + d.id);
-    if (d.cwd) details.push("执行目录：" + d.cwd);
-    if (d.model) details.push("模型：" + d.model + (d.effort ? " · " + d.effort : ""));
-    if (d.resultPath) details.push("结果文档：" + d.resultPath);
   } else if (event.kind === "trigger") {
     const refreshed = [];
     if (d.status === "completed" && d.before && d.after) {

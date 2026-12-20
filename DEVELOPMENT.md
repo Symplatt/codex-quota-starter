@@ -11,14 +11,13 @@
 | `core.py` | 额度连接与调度状态机；保留原有 `Store` 和规则函数导入接口 |
 | `schedule_queue.py` | 检测繁忙期间的持久化时间修改队列 |
 | `rpc.py` | 官方 CLI 进程、协议和网络边界 |
-| `tasks.py` / `task_runtime.py` | 任务持久化调度 / 原生目录选择、执行前校验和进程生命周期 |
-| `app.py` / `task_api.py` / `http_support.py` | 服务入口与额度路由 / 任务路由 / 有界 JSON 读取和静态资源清单 |
+| `app.py` / `http_support.py` | 服务入口与额度路由 / 有界 JSON 读取和静态资源清单 |
 | `ui.html` / `ui.css` / `ui.js` | 页面结构 / 样式 / 状态渲染和交互；事件在脚本内绑定 |
 | `chart-data.js` | 无 DOM 依赖的图表计算；浏览器和 Node 测试使用同一实现 |
-| `navigation.js` / `tasks.js` | 页面定位 / 兼容保留的任务界面脚本 |
+| `navigation.js` | 页面定位 |
 | `release_manifest.json` | 唯一安装与打包清单；新增运行文件必须加入 `install` |
 
-浏览器脚本按 `chart-data.js`、`ui.js`、`navigation.js`、`tasks.js` 顺序加载。共享入口限于 `QuotaCharts`、`QuotaNavigation.refresh()` 和现有会话 token。HTTP 参数在进入业务逻辑前校验，路由不得直接拼接用户传入的本地文件路径。
+浏览器脚本按 `chart-data.js`、`ui.js`、`navigation.js` 顺序加载。共享入口限于 `QuotaCharts`、`QuotaNavigation.refresh()` 和现有会话 token。HTTP 参数在进入业务逻辑前校验，路由不得直接拼接用户传入的本地文件路径。
 
 ## 本地检查
 

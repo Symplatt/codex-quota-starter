@@ -146,6 +146,25 @@ class WeeklyResetTests(unittest.TestCase):
                 (start, 100),
             )
 
+    def test_reconnect_and_full_checks_wait_before_automatic_fill(self):
+        now = 800000
+        self.store.clock = lambda: now
+        self.store.set("autoFill", True)
+        self.store.set("connection", {"stopped": True})
+        now += 181
+        fake = fixtures.FakeRPC([self.quota(0, now + 600000)])
+        engine = self.engine(fake, now)
+        engine.reconnect()
+        engine.tick()
+        self.assertTrue(engine.linked)
+        self.assertEqual(self.store.get("autoFillAfter"), now + 3600)
+        engine.request_check()
+        engine.tick()
+        with self.store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM quota_chart_fills").fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT count(*) FROM quota_samples").fetchone()[0], 1)
+        self.assertEqual(fake.sent, 0)
+
     def test_missing_weekly_in_explicit_read_clears_old_estimate(self):
         raw = self.quota(10, 99000)
         raw["rateLimits"]["secondary"] = None

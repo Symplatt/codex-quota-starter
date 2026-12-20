@@ -10,7 +10,6 @@ STATIC_ASSETS = {
     "/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
     "/chart-data.js": ("chart-data.js", "text/javascript; charset=utf-8"),
     "/navigation.js": ("navigation.js", "text/javascript; charset=utf-8"),
-    "/tasks.js": ("tasks.js", "text/javascript; charset=utf-8"),
 }
 
 

@@ -279,6 +279,48 @@ class Store:
                 "INSERT OR REPLACE INTO state VALUES (?,?)",
                 (key, json.dumps(value, ensure_ascii=False)),
             )
+            # Retry rounds and manual reconnects reset the connection record.
+            # Keep the first failure until a verified quota reading arrives.
+            if key == "connection" and value and (value.get("failures") or value.get("stopped")):
+                db.execute(
+                    "INSERT OR IGNORE INTO state VALUES ('disconnectedAt',?)",
+                    (json.dumps(self.clock()),),
+                )
+
+    @staticmethod
+    def fill_timing(db, now):
+        state = {
+            key: json.loads(value)
+            for key, value in db.execute(
+                "SELECT key,value FROM state WHERE key IN ('current','disconnectedAt','autoFillAfter')"
+            )
+        }
+        # A suspended or stopped process may have missed the entire outage.
+        last = (state.get("current") or {}).get("checkedAt", now)
+        since = state.get("disconnectedAt", last)
+        return now - since > 180, state.get("autoFillAfter")
+
+    def auto_fill_blocked(self, db):
+        now = self.clock()
+        disconnected, due = self.fill_timing(db, now)
+        return disconnected or (due is not None and now < due)
+
+    def publish_current(self, current):
+        now = current["checkedAt"]
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            disconnected, due = self.fill_timing(db, now)
+            if disconnected:
+                due = now + 3600
+                db.execute(
+                    "INSERT OR REPLACE INTO state VALUES ('autoFillAfter',?)", (json.dumps(due),)
+                )
+            db.execute("DELETE FROM state WHERE key='disconnectedAt'")
+            db.execute("INSERT OR REPLACE INTO state VALUES ('current',?)", (json.dumps(current),))
+            if due is not None and now >= due:
+                db.execute("DELETE FROM state WHERE key='autoFillAfter'")
+                return True
+        return False
 
     def apply_install_defaults(self, version):
         with self.connect() as db:

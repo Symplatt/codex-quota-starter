@@ -119,7 +119,27 @@
       result.push(point);
     }
     extendToCorners(result);
+    constrainEstimates(result);
     return result;
+  }
+  // Older exports can contain several grids for one gap. Keep real readings
+  // and cycle resets intact, even when they show a higher remaining quota.
+  function constrainEstimates(points) {
+    let left = -1;
+    for (let i = 0; i < points.length; i++) {
+      const right = points[i];
+      if (right.synthetic && !right.reset && i !== 0) continue;
+      if (left >= 0 && i > left + 1) {
+        const floor = Math.min(points[left].value, right.value);
+        for (let j = left + 1; j <= i; j++) {
+          const p = points[j],
+            previous = points[j - 1].value;
+          if (j < i) p.value = Math.max(floor, Math.min(previous, p.value));
+          if (p.delta !== null) p.delta = p.value - previous;
+        }
+      }
+      left = i;
+    }
   }
   // Use plotted coordinates here: hourly buckets and the clipped last
   // hour can differ from stored timestamps. Also covers older linear fills.
@@ -136,6 +156,7 @@
         j === i + 1 ||
         !after ||
         right.synthetic ||
+        right.value >= left.value ||
         after.synthetic ||
         after.delta === null ||
         points.slice(i + 1, j + 1).some((p) => p.delta === null)

@@ -6,6 +6,7 @@ import math
 FORMAT = "quota-starter-statistics"
 KEYS = ("primaryRemaining", "secondaryRemaining")
 WEEK = 7 * 86400
+WAIT_MESSAGE = "连接中断超过 3 分钟，重连后 1 小时内仅可手动补全"
 
 
 def number(value):
@@ -17,6 +18,9 @@ def gap_points(points, index, step, weekly):
     span = right[1] - left[1]
     count = max(2, math.ceil(span / step))
     stamps = [left[1] + span * i / count for i in range(1, count)]
+    if right[2] >= left[2]:
+        # A higher read is evidence of a refresh, not gradual replenishment.
+        return [[at, left[2]] for at in stamps]
     if index and index + 2 < len(points):
         before, after = points[index - 1], points[index + 2]
         if connected(before, left, weekly) and connected(right, after, weekly):
@@ -116,7 +120,11 @@ class Statistics:
                 fills=self._fills(db, account, now) if include_fills else [],
             )
 
-    def fill_all(self, account):
+    def fill_all(self, account, *, automatic=False):
+        if automatic:
+            with self.store.connect() as db:
+                if self.store.auto_fill_blocked(db):
+                    return {"message": WAIT_MESSAGE}
         data = self.export(include_fills=False)
         current = self.store.get("current") or {}
         if not account or account != current.get("account") or account != data["account"]:
@@ -211,7 +219,12 @@ class Statistics:
                         )
         if not fills:
             return {"message": "四张图表均无可补全的缺失区域"}
-        return self.apply({"account": account, "fills": fills}, fill_only=True)
+        return self.apply(
+            {"account": account, "fills": fills},
+            fill_only=True,
+            generated=True,
+            automatic=automatic,
+        )
 
     def validate_fills(self, fills, now):
         if not isinstance(fills, list) or len(fills) > 20162:
@@ -244,9 +257,23 @@ class Statistics:
                 ):
                     raise ValueError("补全点时间或额度无效")
 
-    def write_fill(self, db, account, fill, cutoff, *, preserve_existing=False):
+    def write_fill(self, db, account, fill, cutoff, *, preserve_existing=False, generated=False):
         key, planning = fill["key"], fill["planning"]
         start, end = fill["start"], fill["end"]
+        removed = 0
+        if generated:
+            # The last reading of an hourly bucket moves as new data arrives.
+            # Replace this gap's grid, without touching adjacent gaps or imports.
+            stamps = {at for at, _ in fill["points"]}
+            old = db.execute(
+                "SELECT stamp FROM quota_fill_points WHERE account=? AND quota=? "
+                "AND planning=? AND stamp BETWEEN ? AND ?",
+                (account, key, planning, start, end),
+            ).fetchall()
+            removed = db.executemany(
+                "DELETE FROM quota_fill_points WHERE account=? AND quota=? AND planning=? AND stamp=?",
+                ((account, key, planning, at) for (at,) in old if at not in stamps),
+            ).rowcount
         # Check coverage and point changes inside the same write transaction,
         # including when an automatic fill races with a manual fill.
         overlaps = db.execute(
@@ -282,9 +309,9 @@ class Statistics:
                 if at >= cutoff
             ),
         ).rowcount
-        return extended or changed > 0
+        return extended or changed > 0 or removed > 0
 
-    def apply(self, body, *, fill_only=False):
+    def apply(self, body, *, fill_only=False, generated=False, automatic=False):
         now = self.store.clock()
         cutoff = math.floor(now / 60) * 60 - WEEK
         if not isinstance(body, dict):
@@ -328,6 +355,8 @@ class Statistics:
                 )
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            if automatic and self.store.auto_fill_blocked(db):
+                return {"message": WAIT_MESSAGE}
             account = self.account(db)
             if body.get("account") != account:
                 raise ValueError("统计数据不属于当前账户，请切换到对应账户后导入")
@@ -363,7 +392,14 @@ class Statistics:
             db.execute("DELETE FROM quota_fill_points WHERE stamp<?", (cutoff,))
             db.execute("DELETE FROM quota_chart_fills WHERE end<?", (now - WEEK - 60,))
             changed = sum(
-                self.write_fill(db, account, fill, cutoff, preserve_existing=policy == "existing")
+                self.write_fill(
+                    db,
+                    account,
+                    fill,
+                    cutoff,
+                    preserve_existing=policy == "existing",
+                    generated=generated,
+                )
                 for fill in fills
             )
             if fill_only and not changed:

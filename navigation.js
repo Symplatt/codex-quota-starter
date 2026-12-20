@@ -1,4 +1,3 @@
-/* Page navigation is independent of the optional task interface. */
 /* exported QuotaNavigation */
 const QuotaNavigation = (() => {
   "use strict";
@@ -19,7 +18,6 @@ const QuotaNavigation = (() => {
   nodes.forEach((button) => button.addEventListener("click", () => jumpTo(button.dataset.target)));
   for (const [id, target] of [
     ["quota-chart-jump", "quota-chart-panel"],
-    ["tasks-jump", "tasks-panel"],
     ["activity-jump", "activity-panel"],
     ["settings-jump", "settings-panel"],
   ])

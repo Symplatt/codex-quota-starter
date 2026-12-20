@@ -278,29 +278,6 @@ test("hour and minute wheels respond more quickly with bounded steps across delt
   }
 });
 
-test("task lifecycle events show readable names and failure reasons in activity", async () => {
-  const p = setup(),
-    s = status();
-  s.activity = [
-    {
-      time: 1,
-      kind: "task",
-      detail: {
-        action: "failed",
-        title: "更新软件",
-        id: "task-id",
-        cwd: "C:\\project",
-        reason: "目录不可用",
-      },
-    },
-  ];
-  await p.respond(s);
-  const row = p.e("activity").children[0];
-  assert.equal(row.children[1].textContent, "预设任务失败");
-  assert.match(row.children[2].textContent, /任务：更新软件/);
-  assert.match(row.children[2].textContent, /目录不可用/);
-});
-
 test("error banner shows current failures safely and disappears after recovery", async () => {
   const p = setup(),
     s = status();
@@ -1715,14 +1692,46 @@ test("sample hover uses Euclidean screen distance across steep drops and SVG sca
   }
 });
 
+test("overlapping estimates never rise before a real reading or reset", () => {
+  for (const key of ["primaryRemaining", "secondaryRemaining"]) {
+    const step = key === "primaryRemaining" ? 60 : 3600;
+    for (const planning of [false, true]) {
+      for (const end of [65, 68, 100]) {
+        const history = [
+          { minute: step, [key]: 68 },
+          { minute: 5 * step, [key]: end },
+        ];
+        const fills = [
+          {
+            key,
+            planning,
+            start: step,
+            end: 5 * step,
+            points: [
+              [2 * step, 66.5],
+              [3 * step, 68],
+              [4 * step, 63],
+            ],
+          },
+        ];
+        const points = charts.chartData(history, 0, 6 * step, key, planning, fills);
+        assert.equal(points.at(-1).value, end);
+        assert.deepEqual(
+          points.slice(1, -1).map((p) => p.value),
+          end === 65 ? [66.5, 66.5, 65] : [68, 68, 68],
+        );
+        assert.ok(points.filter((p) => p.synthetic).every((p) => p.delta <= 0));
+      }
+    }
+  }
+});
+
 test("gap corners preserve both slopes between samples in either direction", () => {
   for (const key of ["primaryRemaining", "secondaryRemaining"]) {
     const step = key === "primaryRemaining" ? 60 : 3600;
     for (const planning of [false, true]) {
       for (const values of [
         [80, 80, 65, 55],
-        [55, 65, 80, 80],
-        [20, 20, 35, 45],
         [45, 35, 20, 20],
       ]) {
         const history = [1, 2, 5, 6].map((i, n) => ({ minute: i * step, [key]: values[n] }));

@@ -7,7 +7,6 @@ import os
 import secrets
 import socket
 import sqlite3
-import subprocess
 import threading
 import time
 import traceback
@@ -18,18 +17,15 @@ from core import Engine, Store
 from http_support import load_assets, read_json_object
 from quota_statistics import Statistics
 from schedule_queue import ScheduleQueue
-from task_api import handle_task_request
-from tasks import TaskScheduler
 from version import VERSION
 from windows_settings import Autostart
 
 ROOT = Path(__file__).resolve().parent
 
 
-def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None):
+def create_server(engine, host="127.0.0.1", port=31026, startup=None):
     csrf = secrets.token_urlsafe(32)
     startup = startup or Autostart(ROOT)
-    tasks = tasks or TaskScheduler(engine.store)
     schedule_queue = ScheduleQueue(engine)
     statistics = Statistics(engine.store)
     assets = load_assets(ROOT)
@@ -86,8 +82,6 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
             if self.path in assets:
                 body, content_type = assets[self.path]
                 return self.send(200, body, content_type)
-            if self.path == "/api/tasks":
-                return self.send(200, tasks.snapshot())
             if self.path == "/api/statistics/export":
                 try:
                     return self.send(200, statistics.export())
@@ -155,17 +149,6 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                 return self.send(
                     403, {"code": "stale_session", "error": "页面连接凭据已过期，请刷新页面后重试"}
                 )
-            if self.path.startswith("/api/tasks/"):
-                try:
-                    body = self.read_object(850_000, "任务数据格式或大小无效")
-                    status, response = handle_task_request(
-                        tasks, self.path.removeprefix("/api/tasks/"), body
-                    )
-                    return self.send(status, response)
-                except (ValueError, TypeError, UnicodeError, OSError) as exc:
-                    return self.send(400, {"error": str(exc)})
-                except (RuntimeError, subprocess.TimeoutExpired) as exc:
-                    return self.send(409, {"error": str(exc)})
             if self.path in (
                 "/api/statistics/import",
                 "/api/statistics/fill",
@@ -260,7 +243,10 @@ def create_server(engine, host="127.0.0.1", port=31026, startup=None, tasks=None
                         current = engine.store.get("current") or {}
                         message = "已开启自动补全缺失" if enabled else "已关闭自动补全缺失"
                         if enabled and not was_enabled and current.get("account"):
-                            message += "，" + statistics.fill_all(current["account"])["message"]
+                            message += (
+                                "，"
+                                + statistics.fill_all(current["account"], automatic=True)["message"]
+                            )
                         engine.store.set("autoFill", enabled)
                     elif self.path.endswith("/delay-error-banner"):
                         engine.store.set("delayErrorBanner", enabled)
@@ -332,9 +318,8 @@ def main():
     args = parser.parse_args()
     store = Store(args.data / "quota.sqlite3")
     engine = Engine(store, args.data / "empty-workspace")
-    tasks = TaskScheduler(store)
     try:
-        server = create_server(engine, tasks=tasks)
+        server = create_server(engine)
     except OSError as exc:
         if exc.errno == errno.EADDRINUSE or getattr(exc, "winerror", None) in (10013, 10048):
             return 42  # A fixed-port conflict must not start a supervisor retry loop.
@@ -352,7 +337,7 @@ def main():
                     current = store.get("current") or {}
                     if store.get("autoFill", False) and current.get("account"):
                         try:
-                            Statistics(store).fill_all(current["account"])
+                            Statistics(store).fill_all(current["account"], automatic=True)
                         except (ValueError, sqlite3.Error) as exc:
                             store.log("statistics", {"error": str(exc)})
                 engine.audit_schedule_due()
@@ -372,7 +357,6 @@ def main():
             finally:
                 server.shutdown()
 
-    tasks.start()
     store.log("service", {"action": "start", "pid": os.getpid()})
     threading.Thread(target=run, daemon=True, name="quota-scheduler").start()
     try:
@@ -382,7 +366,6 @@ def main():
     finally:
         stop.set()
         server.server_close()
-        tasks.close()
         engine.close()
     return 1 if scheduler_failed.is_set() else 0
 

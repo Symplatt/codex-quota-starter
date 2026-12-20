@@ -16,10 +16,6 @@ module.exports = [
     languageOptions: { globals: { QuotaCharts: "readonly" } },
   },
   {
-    files: ["tasks.js"],
-    languageOptions: { globals: { token: "writable", QuotaNavigation: "readonly" } },
-  },
-  {
     files: ["chart-data.js"],
     languageOptions: { globals: { module: "readonly" } },
   },

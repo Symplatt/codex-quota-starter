@@ -180,8 +180,91 @@ class StatisticsTests(unittest.TestCase):
         stats.apply(data)
         self.assertEqual(stats.fills()[0]["points"], data["fills"][0]["points"])
 
+    def test_outage_threshold_retry_restart_and_manual_fill(self):
+        stats = self.statistics_fixture()
+        self.store.set("connection", {"failures": 1})
+        self.now[0] += 180
+        self.store.publish_current({"account": "A", "checkedAt": self.now[0]})
+        self.assertIsNone(self.store.get("autoFillAfter"))
+        self.store.set("connection", {"failures": 1})
+        self.now[0] += 150
+        self.store.set("connection", {"failures": 2})
+        self.store.set("connection", {})
+        self.now[0] += 31
+        self.assertIn("仅可手动", stats.fill_all("A", automatic=True)["message"])
+        self.store.publish_current({"account": "A", "checkedAt": self.now[0]})
+        self.store.sample("A", {"primary": {"usedPercent": 50}}, self.now[0])
+        deadline = self.now[0] + 3600
+        restarted = Store(self.path, clock=lambda: self.now[0])
+        stats = Statistics(restarted)
+        self.assertEqual(restarted.get("autoFillAfter"), deadline)
+        self.assertIn("仅可手动", stats.fill_all("A", automatic=True)["message"])
+        self.assertEqual(stats.fills(), [])
+        self.assertIn("已补全", stats.fill_all("A")["message"])
+        for seconds in range(60, 3600, 60):
+            now = self.now[0] = deadline - 3600 + seconds
+            self.assertFalse(restarted.publish_current({"account": "A", "checkedAt": now}))
+        self.now[0] = deadline - 1
+        self.assertIn("仅可手动", stats.fill_all("A", automatic=True)["message"])
+        self.now[0] = deadline
+        self.assertTrue(restarted.publish_current({"account": "A", "checkedAt": deadline}))
+        self.assertNotIn("仅可手动", stats.fill_all("A", automatic=True)["message"])
+
+    def test_sleep_and_second_long_gap_restart_the_hour(self):
+        now = self.now[0]
+        for elapsed in (0, 181, 181):
+            self.now[0] += elapsed
+            self.store.publish_current({"account": "A", "checkedAt": self.now[0]})
+        self.assertEqual(self.store.get("autoFillAfter"), now + 362 + 3600)
+
+    def test_later_weekly_read_replaces_old_grid_in_both_charts(self):
+        now = self.now[0]
+        self.store.set(
+            "current",
+            {
+                "account": "A",
+                "secondary": {"usedPercent": 45},
+                "weeklyResetAt": now - 14 * 3600 + 604800,
+            },
+        )
+
+        def sample(offset, remaining):
+            self.store.sample(
+                "A",
+                {"primary": {"usedPercent": 15}, "secondary": {"usedPercent": 100 - remaining}},
+                now - offset,
+            )
+
+        sample(13 * 3600 + 12, 68)
+        sample(13 * 3600 - 112, 68)
+        sample(5400, 68)
+        stats = Statistics(self.store)
+        stats.fill_all("A")
+        sample(3617, 65)
+        sample(17, 55)
+        original = stats.export()["samples"]
+        stats.fill_all("A")
+        self.assertEqual(stats.export()["samples"], original)
+        for planning in (True, False):
+            gap = next(
+                f
+                for f in stats.fills()
+                if f["key"] == "secondaryRemaining"
+                and f["planning"] == planning
+                and f["end"] > now - 7200
+            )
+            values = [v for at, v in gap["points"] if at > now - 13 * 3600]
+            self.assertEqual(len(values), 11)
+            self.assertEqual(values, sorted(values, reverse=True))
+            self.assertEqual(values[5], 68)
+        self.assertIn("没有需要", stats.fill_all("A")["message"])
+
     def test_gap_joins_plateau_to_slope_in_both_directions(self):
-        for values, expected in [([80, 80, 65, 55], [80, 75]), ([55, 65, 80, 80], [75, 80])]:
+        for values, expected in [
+            ([80, 80, 65, 55], [80, 75]),
+            ([80, 70, 55, 55], [60, 55]),
+            ([55, 65, 80, 80], [65, 65]),
+        ]:
             self.store.set("current", {"account": "A"})
             for offset, value in zip((300, 240, 60, 0), values, strict=True):
                 self.store.sample(

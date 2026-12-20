@@ -1,4 +1,4 @@
-"""Bounded loading of large task documents, archives and dashboard samples."""
+"""Bounded loading of large archives and dashboard samples."""
 
 import gc
 import hashlib
@@ -12,7 +12,6 @@ from datetime import datetime
 from pathlib import Path
 
 from core import BEIJING, Store
-from tasks import TaskScheduler
 
 
 class MemoryTests(unittest.TestCase):
@@ -24,77 +23,6 @@ class MemoryTests(unittest.TestCase):
 
     def tearDown(self):
         self.tmp.cleanup()
-
-    def task(self, number, **fields):
-        return dict(
-            id=f"{number:032x}",
-            status="waiting",
-            createdAt=number,
-            title=f"Task {number}",
-            mode="time",
-            runAt=self.now + 1000,
-            path=str(self.root / f"{number}.md"),
-            cwd=str(self.root),
-            model="gpt-6-astra",
-            effort="high",
-            content="p" * 200_000,
-            result="r" * 200_000,
-            **fields,
-        )
-
-    def test_task_list_does_not_load_all_document_bodies(self):
-        tasks = TaskScheduler(self.store, clock=lambda: self.now)
-        with tasks.db() as db:
-            for number in range(48):
-                tasks.write(db, self.task(number))
-        gc.collect()
-        tracemalloc.start()
-        try:
-            snapshot = tasks.snapshot()
-            peak = tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
-        self.assertEqual(snapshot["total"], 48)
-        self.assertEqual(len(snapshot["tasks"]), 48)
-        self.assertLess(peak, 4 * 1024 * 1024)
-        self.assertTrue(
-            all("content" not in task and "result" not in task for task in snapshot["tasks"])
-        )
-        detail = tasks.snapshot(f"{17:032x}")
-        self.assertEqual(detail["content"], "p" * 200_000)
-        self.assertEqual(detail["result"], "r" * 200_000)
-
-    def test_dispatch_loads_one_due_document_and_preserves_order(self):
-        class Runner:
-            def __init__(self):
-                self.calls = []
-
-            def preflight(self, task):
-                self.calls.append(task["id"])
-                assert task["content"] == "p" * 200_000
-
-            def run(self, task, update, cancelled):
-                return "done"
-
-        runner = Runner()
-        tasks = TaskScheduler(self.store, runner, clock=lambda: self.now)
-        with tasks.db() as db:
-            for number in range(48):
-                task = self.task(number)
-                if number in (24, 25):
-                    task["runAt"] = self.now
-                tasks.write(db, task)
-        gc.collect()
-        tracemalloc.start()
-        try:
-            tasks.tick()
-            peak = tracemalloc.get_traced_memory()[1]
-        finally:
-            tracemalloc.stop()
-        self.assertLess(peak, 6 * 1024 * 1024)
-        self.assertEqual(runner.calls, [f"{24:032x}"])
-        self.assertEqual(tasks.snapshot(f"{24:032x}")["status"], "completed")
-        self.assertEqual(tasks.snapshot(f"{25:032x}")["status"], "waiting")
 
     def test_compact_samples_keep_every_rendered_point_in_all_chart_modes(self):
         node = shutil.which("node")

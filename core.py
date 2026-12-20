@@ -515,8 +515,7 @@ class Engine:
         elif secondary and self.store.get(pending_key):
             self.store.set(pending_key, None)
         self.store.set("snapshot:" + account_key, snapshot)
-        self.store.set(
-            "current",
+        fill_due = self.store.publish_current(
             {
                 "checkedAt": now,
                 "account": account_key,
@@ -525,9 +524,9 @@ class Engine:
             },
         )
         self.store.sample(account_key, snapshot, now)
-        if refresh_weekly and self.store.get("autoFill", False):
+        if (refresh_weekly or fill_due) and self.store.get("autoFill", False):
             try:
-                Statistics(self.store).fill_all(account_key)
+                Statistics(self.store).fill_all(account_key, automatic=True)
             except (ValueError, sqlite3.Error) as exc:
                 self.store.log("statistics", {"error": str(exc)})
         cancelled = self.store.cancel_invalid_schedule(

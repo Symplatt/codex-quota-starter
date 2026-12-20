@@ -39,14 +39,10 @@ class StorageBoundaryTests(unittest.TestCase):
     def test_legacy_imports_resolve_to_the_same_public_objects(self):
         import core
         import quota_policy
-        import task_runtime
-        import tasks
 
         self.assertIs(core.Store, Store)
         for name in ("normalize", "candidate", "evidence"):
             self.assertIs(getattr(core, name), getattr(quota_policy, name))
-        for name in ("TaskRunner", "QuotaNotFull", "read_markdown", "choose_path"):
-            self.assertIs(getattr(tasks, name), getattr(task_runtime, name))
 
 
 class RequestBodyTests(unittest.TestCase):
