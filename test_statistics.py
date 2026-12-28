@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from core import BEIJING, Store, evidence, normalize
-from quota_statistics import Statistics
+from quota_statistics import Statistics, reset_gap
 from test_quota import raw
 
 
@@ -285,6 +285,97 @@ class StatisticsTests(unittest.TestCase):
         self.assertEqual(fill["start"], now - 18000)
         self.assertEqual(fill["points"][0], [now - 18000, 100])
         self.assertIn("没有需要", stats.fill_all("A")["message"])
+
+    def test_automatic_reset_uses_last_deadline_despite_idle_drift_and_roundtrips(self):
+        now = self.now[0]
+        old, reset, resumed = now - 7203, now - 5417, now - 155
+        self.store.set("current", {"account": "A"})
+        for at, used, deadline in [
+            (old, 87, reset),
+            (old - 3, 80, reset + 30),
+            (resumed, 0, resumed + 18000),
+            (now - 55, 0, now + 17945),
+        ]:
+            self.store.sample("A", {"primary": {"usedPercent": used, "resetsAt": deadline}}, at)
+        stats = Statistics(self.store)
+        before = stats.export()["samples"]
+        self.assertIn("已补全", stats.fill_all("A", automatic=True)["message"])
+        data = stats.export()
+        self.assertEqual(data["samples"], before)
+        fill = next(f for f in data["fills"] if f.get("resets"))
+        self.assertEqual(fill["resets"], [[old, reset, resumed]])
+        self.assertIn([reset, 100], fill["points"])
+        for at, value in fill["points"]:
+            self.assertEqual(value, 13 if at < reset else 100)
+        self.assertIn("没有需要", stats.fill_all("A", automatic=True)["message"])
+        other = Store(self.path.with_name("other.db"), clock=lambda: now)
+        other.set("current", {"account": "A"})
+        restored = Statistics(other)
+        restored.apply(data)
+        self.assertEqual(restored.export(), data)
+        self.assertIn("没有需要", restored.fill_all("A")["message"])
+        data["fills"][0]["resets"][0][1] = old - 1
+        with self.assertRaises(ValueError):
+            restored.apply(data)
+
+    def test_reset_and_reuse_are_distinct_even_for_lower_or_equal_readings(self):
+        for key, field, step, duration in [
+            ("primaryRemaining", "primaryResetsAt", 60, 18000),
+            ("secondaryRemaining", "secondaryResetsAt", 3600, 604800),
+        ]:
+            for remaining in (0, 35, 65, 95):
+                left = {"checkedAt": 5, key: 65, field: step + 17}
+                right = {"checkedAt": 5 * step, key: remaining, field: duration + 3 * step}
+                gap = reset_gap(left, right, key, step, duration, None)
+                self.assertEqual(gap["resets"], [[5, step + 17, 5 * step]])
+                values = dict(gap["points"])
+                self.assertEqual(values[step], 65)
+                self.assertEqual(values[step + 17], 100)
+                self.assertEqual(values[2 * step], 100)
+                self.assertEqual(values[3 * step], 100)
+                self.assertEqual(values[4 * step], (100 + remaining) / 2)
+                del left[field]
+                fallback = reset_gap(left, right, key, step, duration, None)
+                self.assertEqual(fallback["resets"][0][1], 3 * step)
+                del right[field]
+                self.assertIsNone(reset_gap(left, right, key, step, duration, None))
+
+    def test_weekly_reset_keeps_both_reads_in_one_hour_after_compaction(self):
+        now = self.now[0]
+        hour = now - 86400
+        self.store.set("current", {"account": "A"})
+        for offset, used, deadline in [(10, 60, 127), (300, 20, 604980), (900, 28, 604980)]:
+            self.store.sample(
+                "A",
+                {
+                    "primary": {"usedPercent": 20},
+                    "secondary": {"usedPercent": used, "resetsAt": hour + deadline},
+                },
+                hour + offset,
+            )
+        stats = Statistics(self.store)
+        stats.fill_all("A", automatic=True)
+        weekly = next(f for f in stats.fills() if f.get("resets"))
+        self.assertEqual(weekly["key"], "secondaryRemaining")
+        self.assertEqual(weekly["resets"], [[hour + 10, hour + 127, hour + 300]])
+        self.assertEqual(
+            [p["secondaryRemaining"] for p in self.store.quota_history(compact=True)], [40, 80, 72]
+        )
+
+    def test_upgrade_recovers_only_unambiguous_matching_checks(self):
+        now = self.now[0]
+        self.store.set("current", {"account": "A"})
+        snap = {"primary": {"usedPercent": 20, "resetsAt": now + 99}}
+        for account, offset in [("A", 180), ("B", 180), ("A", 120), ("A", 60)]:
+            self.store.sample(account, snap, now - offset)
+        for offset in (180, 120, 60):
+            self.store.log("check", snap, now - offset + (2 if offset == 120 else 0.1))
+        with self.store.connect() as db:
+            db.execute("DROP TABLE quota_sample_resets")
+        upgraded = Statistics(Store(self.path, clock=lambda: now))
+        self.assertEqual(
+            [p.get("primaryResetsAt") for p in upgraded.export()["samples"]], [None, None, now + 99]
+        )
 
     def test_planning_fill_starts_full_and_persists_for_both_windows(self):
         now = self.now[0]

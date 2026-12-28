@@ -1763,6 +1763,93 @@ test("gap corners preserve both slopes between samples in either direction", () 
   }
 });
 
+test("filled recovery jumps vertically at the deadline before idle time and reuse", () => {
+  for (const key of ["primaryRemaining", "secondaryRemaining"]) {
+    for (const remaining of [100, 80, 13, 5]) {
+      const history = [
+        { minute: 60, checkedAt: 87, [key]: 13 },
+        { minute: 420, checkedAt: 443, [key]: remaining },
+        { minute: 480, checkedAt: 503, [key]: remaining },
+      ];
+      const fills = [
+        {
+          key,
+          planning: false,
+          start: 87,
+          end: 443,
+          resets: [[87, 173, 443]],
+          points: [
+            [120, 13],
+            [173, 100],
+            [240, 100],
+            [303, 100],
+            [373, (100 + remaining) / 2],
+          ],
+        },
+      ];
+      const points = charts.chartData(history, 0, 540, key, false, fills, 303);
+      assert.deepEqual(
+        points.map((p) => p.value),
+        [13, 13, 13, 100, 100, 100, (100 + remaining) / 2, remaining, remaining],
+      );
+      assert.deepEqual(
+        points.filter((p) => p.at === 173).map((p) => p.value),
+        [13, 100],
+      );
+      assert.equal(points.filter((p) => p.delta === null).length, 1);
+      assert.match(
+        charts.chartPath(
+          points,
+          (x) => x,
+          (y) => y,
+        ),
+        /L173 13 L173 100/,
+      );
+      assert.ok(points.every((_, i) => Number.isFinite(charts.chartSlope(points, i) ?? 0)));
+      assert.deepEqual(
+        points.filter((p) => !p.synthetic).map((p) => p.value),
+        [13, remaining, remaining],
+      );
+    }
+  }
+});
+
+test("a full read with unknown reset time is the upper bound, not a ramp", () => {
+  const key = "primaryRemaining";
+  const fills = [
+    {
+      key,
+      planning: false,
+      start: 60,
+      end: 241,
+      resets: [[60, 241, 241]],
+      points: [
+        [120, 8],
+        [180, 8],
+        [241, 100],
+      ],
+    },
+  ];
+  const points = charts.chartData(
+    [
+      { minute: 60, [key]: 8 },
+      { minute: 240, checkedAt: 241, [key]: 100 },
+    ],
+    0,
+    300,
+    key,
+    false,
+    fills,
+  );
+  assert.deepEqual(
+    points.slice(-2).map((p) => [p.at, p.value, p.synthetic]),
+    [
+      [241, 8, true],
+      [241, 100, false],
+    ],
+  );
+});
+
 test("reset survives a consumed first read in the same bucket without auto-fill", () => {
   for (const key of ["primaryRemaining", "secondaryRemaining"]) {
     for (const planning of [false, true]) {

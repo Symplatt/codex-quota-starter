@@ -51,8 +51,59 @@ class Store:
                     account TEXT NOT NULL, quota TEXT NOT NULL, planning INTEGER NOT NULL,
                     start REAL NOT NULL, end REAL NOT NULL,
                     PRIMARY KEY(account, quota, planning, start, end));
+                CREATE TABLE IF NOT EXISTS quota_reset_fills (
+                    account TEXT NOT NULL, quota TEXT NOT NULL, start REAL NOT NULL,
+                    stamp REAL NOT NULL, end REAL NOT NULL,
+                    PRIMARY KEY(account, quota, start));
             """)
+            db.execute("BEGIN IMMEDIATE")
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='quota_sample_resets'"
+            ).fetchone():
+                db.execute("""CREATE TABLE quota_sample_resets (
+                    account TEXT NOT NULL, minute INTEGER NOT NULL, primary_end REAL,
+                    secondary_end REAL, PRIMARY KEY(account, minute))""")
+                self._recover_sample_resets(db)
         self._archive_events()
+
+    def _recover_sample_resets(self, db):
+        # Older check events have no account ID. Only match a unique local read
+        # with both usage values and a check logged immediately after sampling.
+        cutoff = self.clock() - 7 * 86400 - 60
+        samples = {}
+        for row in db.execute("SELECT * FROM quota_samples WHERE minute>=?", (cutoff,)):
+            minute = row["minute"]
+            samples[minute] = row if minute not in samples else None
+        if not samples:
+            return
+        matches = {}
+        for at, detail in db.execute(
+            "SELECT time,detail FROM events WHERE kind='check' AND time>=?", (cutoff,)
+        ):
+            minute = int(at // 60) * 60
+            row = samples.get(minute)
+            if row is None or not 0 <= at - row["checked"] <= 1:
+                continue
+            try:
+                check = json.loads(detail)
+                primary, secondary = check["primary"], check.get("secondary") or {}
+                if (primary["usedPercent"], secondary.get("usedPercent")) != (
+                    row["primary_used"],
+                    row["secondary_used"],
+                ):
+                    continue
+                ends = primary["resetsAt"], secondary.get("resetsAt")
+                if not all(
+                    v is None or type(v) in (int, float) and math.isfinite(v) and v > 0
+                    for v in ends
+                ):
+                    continue
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+            matches[minute] = (row["account"], minute, *ends) if minute not in matches else None
+        db.executemany(
+            "INSERT INTO quota_sample_resets VALUES (?,?,?,?)", filter(None, matches.values())
+        )
 
     @contextmanager
     def connect(self):
@@ -98,6 +149,9 @@ class Store:
                         cutoff_stamp = datetime(year, month + 1, 1, tzinfo=BEIJING).timestamp()
                         archive_db.execute(
                             "DELETE FROM quota_samples WHERE minute < ?", (cutoff_stamp,)
+                        )
+                        archive_db.execute(
+                            "DELETE FROM quota_sample_resets WHERE minute < ?", (cutoff_stamp,)
                         )
                         archive_db.execute(
                             "INSERT OR REPLACE INTO state VALUES ('logRetentionMonth',?)",
@@ -559,19 +613,30 @@ class Store:
     def sample(self, account, snapshot, now):
         with self.connect() as db:
             secondary = snapshot.get("secondary")
-            db.execute(
+            minute = math.floor(now / 60) * 60
+            saved = db.execute(
                 "INSERT INTO quota_samples VALUES (?,?,?,?,?) "
                 "ON CONFLICT(account,minute) DO UPDATE SET checked=excluded.checked, "
                 "primary_used=excluded.primary_used, secondary_used=excluded.secondary_used "
                 "WHERE excluded.checked >= quota_samples.checked",
                 (
                     account,
-                    math.floor(now / 60) * 60,
+                    minute,
                     now,
                     snapshot["primary"]["usedPercent"],
                     secondary["usedPercent"] if secondary else None,
                 ),
             )
+            if saved.rowcount:
+                db.execute(
+                    "INSERT OR REPLACE INTO quota_sample_resets VALUES (?,?,?,?)",
+                    (
+                        account,
+                        minute,
+                        snapshot["primary"].get("resetsAt"),
+                        (secondary or {}).get("resetsAt"),
+                    ),
+                )
 
     def quota_history(self, now=None, *, compact=False):
         current = self.get("current")
@@ -581,6 +646,19 @@ class Store:
         points, primary, weekly = [], {}, {}
         primary_start = math.floor(now / 60) * 60 - WINDOW
         with self.connect() as db:
+            # The first read after a weekly reset may not be the last in its hour.
+            edges = (
+                {
+                    int(at // 60) * 60
+                    for pair in db.execute(
+                        "SELECT start,end FROM quota_reset_fills WHERE account=? AND end>=?",
+                        (current["account"], now - 7 * 86400),
+                    )
+                    for at in pair
+                }
+                if compact
+                else set()
+            )
             rows = db.execute(
                 "SELECT minute,checked,primary_used,secondary_used FROM quota_samples "
                 "WHERE account=? AND minute>=? AND minute<=? ORDER BY minute",
@@ -598,7 +676,7 @@ class Store:
                 if not compact:
                     points.append(point)
                     continue
-                if row["minute"] >= primary_start:
+                if row["minute"] >= primary_start or row["minute"] in edges:
                     primary[row["minute"]] = point
                 if row["secondary_used"] is not None:
                     # The existing history chart buckets minute timestamps;

@@ -1,10 +1,64 @@
 /* Pure chart calculations, shared by the browser and regression tests. */
 (() => {
   "use strict";
+  // These segments straddle two cycles. Keep their actual times even if
+  // both readings and the jump fall within one hourly display bucket.
+  function resetSegments(history, ranges, key, start, end, weekly) {
+    const segments = [];
+    for (const range of ranges) {
+      for (const [checked, stamp, to] of range.resets || []) {
+        const from = Math.floor(checked / 60) * 60;
+        if (from > end || to < start) continue;
+        const reads = history.filter(
+          (p) => p.minute >= from && p.minute <= to && Number.isFinite(p[key]),
+        );
+        const left = reads.find((p) => p.minute === from),
+          right = reads.at(-1);
+        // Imported measurements inside an older estimate take precedence.
+        if (
+          !right ||
+          Math.floor(to / 60) !== right.minute / 60 ||
+          reads.length !== (left ? 2 : 1) ||
+          (left && (left.checkedAt ?? from) >= stamp) ||
+          (right.checkedAt ?? right.minute) < stamp
+        )
+          continue;
+        const points = [];
+        const shared = segments.some((s) => s.to === checked);
+        const add = (at, value, synthetic, reset = false) => {
+          if (at < start || at > end) return;
+          points.push({
+            at,
+            sampledAt: at,
+            checkedAt: at,
+            value,
+            bucket: weekly ? Math.ceil(at / 3600) - 1 : Math.floor(at / 60),
+            synthetic,
+            reset,
+            linear: true,
+            joined: points.length > 0 || shared,
+          });
+        };
+        if (left && !shared) add(left.checkedAt ?? from, left[key], false);
+        const rightAt = Math.min(end, right.checkedAt ?? right.minute);
+        for (const [at, value] of range.points || []) {
+          if (at <= (left?.checkedAt ?? from) || at > rightAt) continue;
+          if (at === stamp && left && left[key] < 100) add(at, left[key], true);
+          if (at < rightAt) add(at, value, true, at === stamp);
+        }
+        add(rightAt, right[key], false, rightAt === stamp);
+        segments.push({ from, to, points });
+      }
+    }
+    return segments;
+  }
   function chartData(history, start, end, key, planning = false, fills = [], origin = NaN) {
     // A 60-second wait plus detection time can skip a minute bucket.
     const primaryMaxInterval = 90;
     const weekly = key === "secondaryRemaining";
+    const ranges = fills.filter((fill) => fill.key === key && fill.planning === planning);
+    const segments = planning ? [] : resetSegments(history, ranges, key, start, end, weekly);
+    const inSegment = (at) => segments.some(({ from, to }) => at >= from && at <= to);
     const samples = new Map();
     let cycleStart;
     for (const point of history) {
@@ -15,10 +69,9 @@
       const at = weekly ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
       samples.set(bucket, { at, sampledAt, bucket, checkedAt, value: point[key] });
     }
-    for (const fill of fills) {
-      if (fill.key !== key || fill.planning !== planning) continue;
+    for (const fill of ranges) {
       for (const [sampledAt, value] of fill.points || []) {
-        if (sampledAt < start || sampledAt > end) continue;
+        if (sampledAt < start || sampledAt > end || inSegment(sampledAt)) continue;
         const bucket = weekly ? Math.ceil(sampledAt / 3600) - 1 : Math.floor(sampledAt / 60);
         // Keep the cycle origin at its exact timestamp, including when the first
         // real read shares its minute/hour bucket. Real data at the origin wins.
@@ -48,11 +101,13 @@
         });
       }
     }
-    const points = [...samples.values()].sort((a, b) => a.bucket - b.bucket);
+    const points = [...samples.values()].filter((p) => !inSegment(p.sampledAt));
+    for (const segment of segments) points.push(...segment.points);
+    points.sort((a, b) => a.at - b.at);
     if (cycleStart) points.unshift(cycleStart);
     // Keep the reset independent of minute/hour aggregation, even when
     // automatic gap filling is disabled. Never invent a second full read.
-    if (origin >= start && origin <= end && !cycleStart) {
+    if (origin >= start && origin <= end && !cycleStart && !inSegment(origin)) {
       const next = points.findIndex((p) => !p.synthetic && p.checkedAt >= origin);
       const first = points[next];
       if (first && first.value < 100 && first.checkedAt > origin) {
@@ -83,13 +138,13 @@
       const continuous = weekly
         ? previous &&
           (point.bucket - previous.bucket === 1 ||
-            ((previous.reset || point.reset) && point.bucket === previous.bucket))
+            ((previous.reset || point.reset || previous.joined || point.joined !== undefined) &&
+              point.bucket === previous.bucket))
         : elapsed > 0 && elapsed <= primaryMaxInterval;
       if (previous?.synthetic) point.linear = true;
-      point.delta = continuous ? point.value - previous.value : null;
+      point.delta = previous && (continuous || point.joined) ? point.value - previous.value : null;
     }
     const result = [];
-    const ranges = fills.filter((fill) => fill.key === key && fill.planning === planning);
     for (let i = 0; i < points.length; i++) {
       const previous = points[i - 1],
         point = points[i];
@@ -197,7 +252,7 @@
     return { low: 0, high: 100, step: plotHeight < 200 ? 20 : 10 };
   }
   function chartSlope(points, i) {
-    const slope = (a, b) => (b.value - a.value) / (b.at - a.at);
+    const slope = (a, b) => (b.at === a.at ? null : (b.value - a.value) / (b.at - a.at));
 
     const a = points[i - 1],
       b = points[i],
@@ -205,7 +260,7 @@
     const before = a && b.delta !== null && !b.linear ? slope(a, b) : null,
       after = c && c.delta !== null && !c.linear ? slope(b, c) : null;
     if (before === null && after === null) {
-      if (a && b.linear && b.delta !== null) return slope(a, b);
+      if (a && b.linear && b.delta !== null && a.at !== b.at) return slope(a, b);
       if (c && c.linear && c.delta !== null) return slope(b, c);
       return null;
     }

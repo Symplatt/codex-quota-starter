@@ -5,6 +5,7 @@ import math
 
 FORMAT = "quota-starter-statistics"
 KEYS = ("primaryRemaining", "secondaryRemaining")
+RESET_KEYS = ("primaryResetsAt", "secondaryResetsAt")
 WEEK = 7 * 86400
 WAIT_MESSAGE = "连接中断超过 3 分钟，重连后 1 小时内仅可手动补全"
 
@@ -45,6 +46,51 @@ def gap_points(points, index, step, weekly):
 
 def connected(left, right, weekly):
     return right[0] == left[0] + 1 if weekly else 0 < right[3] - left[3] <= 90
+
+
+def reset_gap(left, right, key, step, duration, current_end):
+    """Locate recovery separately from the new window's first usage."""
+    start, end = left["checkedAt"], right["checkedAt"]
+    if end - start <= 90 or left[key] == right[key] == 100:
+        return None
+    field = RESET_KEYS[KEYS.index(key)]
+    old_end = left.get(field)
+    new_end = right.get(field) or current_end
+    origin = new_end - duration if number(new_end) else None
+    # Idle full windows can advance on every poll. Their moving origin is
+    # not evidence for the time at which the previous window expired.
+    active = origin if right[key] < 100 and origin and start < origin <= end else None
+    if left[key] < 100 and old_end and start < old_end <= end:
+        reset = old_end
+    elif active and (not old_end or abs(new_end - old_end) > 5):
+        reset = active
+    elif right[key] == 100:
+        # Without a reliable deadline the first full read is only an upper bound.
+        reset = end
+    else:
+        return None
+    usage = max(reset, active or reset)
+    stamps = {reset, usage}
+    stamps.update(range(math.ceil(start / step) * step, math.ceil(end), step))
+    points = []
+    for at in sorted(stamps):
+        if at <= start or at > end or at == end and at != reset:
+            continue
+        if at < reset:
+            value = left[key]
+        elif at <= usage:
+            value = 100
+        else:
+            value = 100 + (right[key] - 100) * (at - usage) / (end - usage)
+        points.append([at, value])
+    return dict(
+        key=key,
+        planning=False,
+        start=start,
+        end=end,
+        points=points,
+        resets=[[start, reset, end]],
+    )
 
 
 class Statistics:
@@ -90,6 +136,19 @@ class Statistics:
             ).fetchall()
             if points:
                 fill["points"] = [list(row) for row in points]
+            if not fill["planning"]:
+                resets = db.execute(
+                    "SELECT start,stamp,end FROM quota_reset_fills WHERE account=? AND quota=? "
+                    "AND start>=? AND end<=? ORDER BY start",
+                    (account, fill["key"], fill["start"], fill["end"]),
+                ).fetchall()
+                # A clipboard conflict may have kept a different value at
+                # the same timestamp. Never promote that value to a reset.
+                if resets:
+                    full = {at for at, value in points if value == 100}
+                    confirmed = [list(row) for row in resets if row[1] in full]
+                    if confirmed:
+                        fill["resets"] = confirmed
         return ranges
 
     def export(self, *, include_fills=True):
@@ -98,7 +157,8 @@ class Statistics:
             db.execute("BEGIN")
             account = self.account(db)
             rows = db.execute(
-                "SELECT minute,checked,primary_used,secondary_used FROM quota_samples "
+                "SELECT minute,checked,primary_used,secondary_used,primary_end,secondary_end "
+                "FROM quota_samples LEFT JOIN quota_sample_resets USING(account,minute) "
                 "WHERE account=? AND minute>=? AND minute<=? ORDER BY minute",
                 (account, math.floor(now / 60) * 60 - WEEK, now),
             )
@@ -108,6 +168,11 @@ class Statistics:
                     "checkedAt": r[1],
                     "primaryRemaining": 100 - r[2],
                     "secondaryRemaining": None if r[3] is None else 100 - r[3],
+                    **{
+                        key: value
+                        for key, value in zip(RESET_KEYS, r[4:], strict=True)
+                        if value is not None
+                    },
                 }
                 for r in rows
             ]
@@ -135,26 +200,41 @@ class Statistics:
             weekly = key == KEYS[1]
             step = 3600 if weekly else 60
             duration = WEEK if weekly else 5 * 3600
+            cycle_end = (
+                current.get("weeklyResetAt")
+                if weekly and current.get("secondary")
+                else None
+                if weekly
+                else (current.get("primary") or {}).get("resetsAt")
+            )
             for planning in (False, True):
                 end = math.floor(now / 60) * 60
                 if planning:
-                    end = (
-                        current.get("weeklyResetAt")
-                        if weekly and current.get("secondary")
-                        else None
-                        if weekly
-                        else (current.get("primary") or {}).get("resetsAt")
-                    )
+                    end = cycle_end
                     if not number(end) or end <= now:
                         continue
                 start = end - duration
                 buckets = {}
+                resets = {}
+                previous = None
                 for sample in data["samples"]:
                     stamp = sample["checkedAt" if planning else "minute"]
+                    if not planning and sample[key] is not None:
+                        if previous and stamp >= start:
+                            gap = reset_gap(previous, sample, key, step, duration, cycle_end)
+                            if (
+                                gap
+                                and gap["end"] - gap["start"] <= WEEK
+                                and gap["resets"][0][1] >= start
+                            ):
+                                resets[previous["minute"]] = gap
+                        previous = sample
                     if start <= stamp <= min(end, now) and sample[key] is not None:
                         bucket = math.ceil(stamp / step) - 1 if weekly else sample["minute"] // step
                         buckets[bucket] = (bucket, stamp, sample[key], sample["checkedAt"])
                 points = list(buckets.values())
+                fills.extend(resets.values())
+                resumed = {gap["end"] for gap in resets.values()}
                 if planning and start < now and (not points or points[0][1] > start):
                     # The cycle starts full. Persist that assumed point separately
                     # from measured samples and interpolate only up to a real read.
@@ -180,7 +260,7 @@ class Statistics:
                 if not points:
                     continue
                 first = points[0]
-                leading = not planning
+                leading = not planning and not any(at < first[1] for at in resets)
                 for index, right in enumerate(points[1:]):
                     left = points[index]
                     # Equal endpoints across a missing interval are filled flat
@@ -206,13 +286,18 @@ class Statistics:
                             )
                         )
                         leading = False
-                    if not connected(left, right, weekly):
-                        estimates = gap_points(points, index, step, weekly)
+                    if not connected(left, right, weekly) and left[1] not in resets:
+                        # A recovery segment ends at the exact check, not at
+                        # its minute. The next grid must not overwrite its tail.
+                        begin = left[3] if left[3] in resumed else left[1]
+                        estimates = [
+                            p for p in gap_points(points, index, step, weekly) if p[0] > begin
+                        ]
                         fills.append(
                             dict(
                                 key=key,
                                 planning=planning,
-                                start=left[1],
+                                start=begin,
                                 end=right[1],
                                 points=estimates,
                             )
@@ -244,7 +329,10 @@ class Statistics:
             points = fill.get("points", [])
             if not isinstance(points, list):
                 raise ValueError("补全点格式无效")
-            total += len(points)
+            resets = fill.get("resets", [])
+            if not isinstance(resets, list) or (resets and fill["planning"]):
+                raise ValueError("补全刷新记录无效")
+            total += len(points) + len(resets)
             if total > 50000:
                 raise ValueError("补全点数量过多")
             for point in points:
@@ -256,11 +344,41 @@ class Statistics:
                     or not 0 <= point[1] <= 100
                 ):
                     raise ValueError("补全点时间或额度无效")
+            full = {at for at, value in points if value == 100}
+            for entry in resets:
+                if (
+                    not isinstance(entry, list)
+                    or len(entry) != 3
+                    or not all(number(v) for v in entry)
+                    or not fill["start"] <= entry[0] < entry[1] <= entry[2] <= fill["end"]
+                    or entry[1] not in full
+                ):
+                    raise ValueError("补全刷新时间无效")
 
     def write_fill(self, db, account, fill, cutoff, *, preserve_existing=False, generated=False):
         key, planning = fill["key"], fill["planning"]
         start, end = fill["start"], fill["end"]
         removed = 0
+        resets = {a: (t, b) for a, t, b in fill.get("resets", []) if a >= cutoff}
+        if not planning and generated:
+            previous = db.execute(
+                "SELECT start FROM quota_reset_fills WHERE account=? AND quota=? AND start>=? AND start<?",
+                (account, key, start, end),
+            ).fetchall()
+            removed += db.executemany(
+                "DELETE FROM quota_reset_fills WHERE account=? AND quota=? AND start=?",
+                ((account, key, a) for (a,) in previous if a not in resets),
+            ).rowcount
+        markers = db.executemany(
+            "INSERT INTO quota_reset_fills VALUES (?,?,?,?,?) ON CONFLICT(account,quota,start) "
+            + (
+                "DO NOTHING"
+                if preserve_existing
+                else "DO UPDATE SET stamp=excluded.stamp,end=excluded.end "
+                "WHERE stamp IS NOT excluded.stamp OR end IS NOT excluded.end"
+            ),
+            ((account, key, a, t, b) for a, (t, b) in resets.items()),
+        ).rowcount
         if generated:
             # The last reading of an hourly bucket moves as new data arrives.
             # Replace this gap's grid, without touching adjacent gaps or imports.
@@ -270,9 +388,13 @@ class Statistics:
                 "AND planning=? AND stamp BETWEEN ? AND ?",
                 (account, key, planning, start, end),
             ).fetchall()
-            removed = db.executemany(
+            removed += db.executemany(
                 "DELETE FROM quota_fill_points WHERE account=? AND quota=? AND planning=? AND stamp=?",
-                ((account, key, planning, at) for (at,) in old if at not in stamps),
+                (
+                    (account, key, planning, at)
+                    for (at,) in old
+                    if at not in stamps and (planning or at != start)
+                ),
             ).rowcount
         # Check coverage and point changes inside the same write transaction,
         # including when an automatic fill races with a manual fill.
@@ -309,7 +431,7 @@ class Statistics:
                 if at >= cutoff
             ),
         ).rowcount
-        return extended or changed > 0 or removed > 0
+        return extended or changed > 0 or removed > 0 or markers > 0
 
     def apply(self, body, *, fill_only=False, generated=False, automatic=False):
         now = self.store.clock()
@@ -333,6 +455,7 @@ class Statistics:
                 raise ValueError("统计采样格式无效")
             minute, checked = point.get("minute"), point.get("checkedAt")
             primary, secondary = (point.get(key) for key in KEYS)
+            ends = tuple(point.get(key) for key in RESET_KEYS)
             if (
                 not number(minute)
                 or minute < 0
@@ -344,6 +467,9 @@ class Statistics:
                 or not 0 <= primary <= 100
                 or secondary is not None
                 and (not number(secondary) or not 0 <= secondary <= 100)
+                or any(v is not None and (not number(v) or v <= 0) for v in ends)
+                or secondary is None
+                and ends[1] is not None
             ):
                 raise ValueError("统计采样的时间或额度无效")
             if minute >= cutoff:
@@ -352,6 +478,7 @@ class Statistics:
                     checked,
                     100 - primary,
                     None if secondary is None else 100 - secondary,
+                    *ends,
                 )
         with self.store.connect() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -361,15 +488,42 @@ class Statistics:
             if body.get("account") != account:
                 raise ValueError("统计数据不属于当前账户，请切换到对应账户后导入")
             conflicts = 0
+            saved_resets = []
             if not fill_only:
                 for point in valid.values():
                     old = db.execute(
-                        "SELECT checked,primary_used,secondary_used FROM quota_samples "
+                        "SELECT checked,primary_used,secondary_used,primary_end,secondary_end "
+                        "FROM quota_samples LEFT JOIN quota_sample_resets USING(account,minute) "
                         "WHERE account=? AND minute=?",
                         (account, point[0]),
                     ).fetchone()
-                    conflicts += bool(old and tuple(old) != point[1:])
+                    if not old or policy != "existing":
+                        # Older exports omit deadlines. An identical reading
+                        # can keep its local evidence, a changed one cannot.
+                        ends = point[4:]
+                        if old and old[:3] == point[1:4]:
+                            ends = tuple(
+                                b if b is not None else a
+                                for a, b in zip(old[3:], ends, strict=True)
+                            )
+                        saved_resets.append((account, point[0], *ends))
+                    conflicts += bool(
+                        old
+                        and (
+                            old[:3] != point[1:4]
+                            or any(
+                                a is not None and b is not None and a != b
+                                for a, b in zip(old[3:], point[4:], strict=True)
+                            )
+                        )
+                    )
                 for fill in fills:
+                    for a, t, b in fill.get("resets", []):
+                        old = db.execute(
+                            "SELECT stamp,end FROM quota_reset_fills WHERE account=? AND quota=? AND start=?",
+                            (account, fill["key"], a),
+                        ).fetchone()
+                        conflicts += bool(old and tuple(old) != (t, b))
                     for at, value in fill.get("points", []):
                         old = db.execute(
                             "SELECT value FROM quota_fill_points WHERE account=? AND quota=? "
@@ -380,6 +534,10 @@ class Statistics:
                 if conflicts and policy is None:
                     return {"conflicts": conflicts, "message": "存在数据冲突，尚未导入"}
             db.executemany(
+                "INSERT OR REPLACE INTO quota_sample_resets VALUES (?,?,?,?)",
+                saved_resets,
+            )
+            db.executemany(
                 "INSERT INTO quota_samples VALUES (?,?,?,?,?) ON CONFLICT(account,minute) "
                 + (
                     "DO NOTHING"
@@ -387,9 +545,10 @@ class Statistics:
                     else "DO UPDATE SET checked=excluded.checked,primary_used=excluded.primary_used,"
                     "secondary_used=excluded.secondary_used"
                 ),
-                ((account, *point) for point in valid.values()),
+                ((account, *point[:4]) for point in valid.values()),
             )
             db.execute("DELETE FROM quota_fill_points WHERE stamp<?", (cutoff,))
+            db.execute("DELETE FROM quota_reset_fills WHERE start<?", (cutoff,))
             db.execute("DELETE FROM quota_chart_fills WHERE end<?", (now - WEEK - 60,))
             changed = sum(
                 self.write_fill(

@@ -966,7 +966,10 @@ function renderChart() {
     cycleEnd = planningResetAt(weekly, now),
     origin = (cycleEnd ?? NaN) - duration,
     reset = planning ? cycleEnd : null,
-    end = reset ?? (origin >= minute ? now : minute),
+    recentReset = snapshot?.quotaFills?.some(
+      (fill) => fill.key === key && fill.resets?.some(([, , to]) => to > minute),
+    ),
+    end = reset ?? (origin >= minute || recentReset ? now : minute),
     start = end - duration;
   const points =
     planning && reset === null
