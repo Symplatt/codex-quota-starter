@@ -1763,6 +1763,52 @@ test("gap corners preserve both slopes between samples in either direction", () 
   }
 });
 
+test("weekly charts hold the first full-window read flat from the five-hour reset", () => {
+  const key = "secondaryRemaining";
+  for (const planning of [false, true]) {
+    const history = [
+      { minute: 3540, checkedAt: 3550, [key]: 95 },
+      { minute: 6300, checkedAt: 6357, [key]: 86 },
+      { minute: 16980, checkedAt: 17005, [key]: 84, weeklyIdle: [6357, 8006] },
+      { minute: 17940, checkedAt: 17963, [key]: 81 },
+      { minute: 21540, checkedAt: 21568, [key]: 81 },
+    ];
+    const fills = [
+      {
+        key,
+        planning,
+        start: 6357,
+        end: 17005,
+        points: [
+          [7200, 85],
+          [8006, 84],
+          [10800, 84],
+          [14400, 84],
+        ],
+      },
+    ];
+    const points = charts.chartData(history, 0, 22000, key, planning, fills);
+    const flat = points.filter((p) => p.at >= 8006 && p.at <= 17005);
+    assert.deepEqual(
+      flat.map((p) => [p.at, p.value]),
+      [
+        [8006, 84],
+        [10800, 84],
+        [14400, 84],
+        [17005, 84],
+      ],
+    );
+    assert.equal(flat.at(-1).synthetic, false);
+    assert.ok(flat.slice(1).every((p) => p.delta === 0));
+    assert.equal(points.filter((p) => p.delta === null).length, 1);
+    assert.deepEqual(
+      points.filter((p) => !p.synthetic).map((p) => p.value),
+      [95, 86, 84, 81, 81],
+    );
+    assert.ok(!charts.chartData(history, 0, 22000, key, planning).some((p) => p.at === 8006));
+  }
+});
+
 test("filled recovery jumps vertically at the deadline before idle time and reuse", () => {
   for (const key of ["primaryRemaining", "secondaryRemaining"]) {
     for (const remaining of [100, 80, 13, 5]) {

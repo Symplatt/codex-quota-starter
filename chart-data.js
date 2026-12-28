@@ -3,10 +3,22 @@
   "use strict";
   // These segments straddle two cycles. Keep their actual times even if
   // both readings and the jump fall within one hourly display bucket.
-  function resetSegments(history, ranges, key, start, end, weekly) {
+  function timedSegments(history, ranges, key, start, end, weekly) {
     const segments = [];
+    const idleGaps = weekly ? history.filter((p) => p.weeklyIdle) : [];
     for (const range of ranges) {
-      for (const [checked, stamp, to] of range.resets || []) {
+      const intervals = [...(range.resets || [])];
+      for (const p of idleGaps) {
+        const [from, idle] = p.weeklyIdle;
+        if (
+          from >= start &&
+          range.start <= from &&
+          range.end >= p.checkedAt &&
+          range.points?.some(([at, value]) => at === idle && value === p[key])
+        )
+          intervals.push([from, idle, p.checkedAt, true]);
+      }
+      for (const [checked, stamp, to, idle] of intervals) {
         const from = Math.floor(checked / 60) * 60;
         if (from > end || to < start) continue;
         const reads = history.filter(
@@ -43,8 +55,9 @@
         const rightAt = Math.min(end, right.checkedAt ?? right.minute);
         for (const [at, value] of range.points || []) {
           if (at <= (left?.checkedAt ?? from) || at > rightAt) continue;
-          if (at === stamp && left && left[key] < 100) add(at, left[key], true);
-          if (at < rightAt) add(at, value, true, at === stamp);
+          if (!idle && at === stamp && left && left[key] < 100) add(at, left[key], true);
+          if (at < rightAt)
+            add(at, idle && at >= stamp ? right[key] : value, true, !idle && at === stamp);
         }
         add(rightAt, right[key], false, rightAt === stamp);
         segments.push({ from, to, points });
@@ -57,7 +70,7 @@
     const primaryMaxInterval = 90;
     const weekly = key === "secondaryRemaining";
     const ranges = fills.filter((fill) => fill.key === key && fill.planning === planning);
-    const segments = planning ? [] : resetSegments(history, ranges, key, start, end, weekly);
+    const segments = timedSegments(history, ranges, key, start, end, weekly);
     const inSegment = (at) => segments.some(({ from, to }) => at >= from && at <= to);
     const samples = new Map();
     let cycleStart;
@@ -202,7 +215,8 @@
     for (let i = 1; i < points.length - 2; i++) {
       const before = points[i - 1],
         left = points[i];
-      if (before.synthetic || left.synthetic || left.delta === null) continue;
+      if (before.synthetic || left.synthetic || left.delta === null || points[i + 1].joined)
+        continue;
       let j = i + 1;
       while (points[j]?.synthetic && !points[j].reset) j++;
       const right = points[j],

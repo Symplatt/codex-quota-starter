@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from quota_policy import BEIJING, WINDOW, evidence
+from quota_statistics import weekly_idle_start
 
 
 class Store:
@@ -660,10 +661,12 @@ class Store:
                 else set()
             )
             rows = db.execute(
-                "SELECT minute,checked,primary_used,secondary_used FROM quota_samples "
+                "SELECT minute,checked,primary_used,secondary_used,primary_end,secondary_end "
+                "FROM quota_samples LEFT JOIN quota_sample_resets USING(account,minute) "
                 "WHERE account=? AND minute>=? AND minute<=? ORDER BY minute",
                 (current["account"], math.floor(now / 60) * 60 - 7 * 86400, now),
             )
+            previous = previous_point = None
             for row in rows:
                 point = {
                     "minute": row["minute"],
@@ -673,6 +676,17 @@ class Store:
                     if row["secondary_used"] is None
                     else 100 - row["secondary_used"],
                 }
+                read = dict(
+                    point,
+                    primaryResetsAt=row["primary_end"],
+                    secondaryResetsAt=row["secondary_end"],
+                )
+                if previous and (idle := weekly_idle_start(previous, read)):
+                    point["weeklyIdle"] = [previous["checkedAt"], idle]
+                    if compact:
+                        primary[previous["minute"]] = previous_point
+                        primary[point["minute"]] = point
+                previous, previous_point = read, point
                 if not compact:
                     points.append(point)
                     continue

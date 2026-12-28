@@ -48,6 +48,50 @@ def connected(left, right, weekly):
     return right[0] == left[0] + 1 if weekly else 0 < right[3] - left[3] <= 90
 
 
+def weekly_idle_start(left, right):
+    """Use only consecutive reads from the same week spanning one primary reset."""
+    start, end = left["checkedAt"], right["checkedAt"]
+    reset = left.get("primaryResetsAt")
+    if (
+        end - start <= 90
+        or left["primaryRemaining"] == 100
+        or right["primaryRemaining"] != 100
+        or not reset
+        or not start < reset < end < reset + 5 * 3600
+        or left["secondaryRemaining"] is None
+        or right["secondaryRemaining"] is None
+        or right["secondaryRemaining"] > left["secondaryRemaining"]
+    ):
+        return None
+    old, new = left.get("secondaryResetsAt"), right.get("secondaryResetsAt")
+    if (old and old <= end) or (new and (new <= end or start < new - WEEK <= end)):
+        return None
+    if old and new and abs(new - old) > 5:
+        return None
+    return reset
+
+
+def weekly_idle_gap(left, right, reset, planning):
+    start, end = left["checkedAt"], right["checkedAt"]
+    before, after = left[KEYS[1]], right[KEYS[1]]
+    stamps = {reset, *range((int(start) // 3600 + 1) * 3600, math.ceil(end), 3600)}
+    return dict(
+        key=KEYS[1],
+        planning=planning,
+        start=start,
+        end=end,
+        points=[
+            [
+                at,
+                after
+                if at >= reset
+                else before + (after - before) * (at - start) / (reset - start),
+            ]
+            for at in sorted(stamps)
+        ],
+    )
+
+
 def reset_gap(left, right, key, step, duration, current_end):
     """Locate recovery separately from the new window's first usage."""
     start, end = left["checkedAt"], right["checkedAt"]
@@ -215,10 +259,22 @@ class Statistics:
                         continue
                 start = end - duration
                 buckets = {}
-                resets = {}
+                timed_gaps = {}
+                idle_edges = {}
                 previous = None
+                prior_read = None
                 for sample in data["samples"]:
                     stamp = sample["checkedAt" if planning else "minute"]
+                    # Find the first full read before hourly aggregation replaces
+                    # it with a later read that may already include new usage.
+                    if weekly and prior_read and prior_read["checkedAt"] >= start:
+                        idle = weekly_idle_start(prior_read, sample)
+                        if idle:
+                            idle_edges[prior_read["checkedAt"]] = prior_read
+                            timed_gaps[prior_read["checkedAt"]] = weekly_idle_gap(
+                                prior_read, sample, idle, planning
+                            )
+                    prior_read = sample
                     if not planning and sample[key] is not None:
                         if previous and stamp >= start:
                             gap = reset_gap(previous, sample, key, step, duration, cycle_end)
@@ -227,14 +283,23 @@ class Statistics:
                                 and gap["end"] - gap["start"] <= WEEK
                                 and gap["resets"][0][1] >= start
                             ):
-                                resets[previous["minute"]] = gap
+                                timed_gaps[previous["checkedAt"]] = gap
                         previous = sample
                     if start <= stamp <= min(end, now) and sample[key] is not None:
                         bucket = math.ceil(stamp / step) - 1 if weekly else sample["minute"] // step
                         buckets[bucket] = (bucket, stamp, sample[key], sample["checkedAt"])
+                # A short gap can start and end in the first hour. Keep its
+                # left boundary so the planning origin and prior gap stop there.
                 points = list(buckets.values())
-                fills.extend(resets.values())
-                resumed = {gap["end"] for gap in resets.values()}
+                if idle_edges:
+                    for at, sample in idle_edges.items():
+                        stamp = at if planning else sample["minute"]
+                        bucket = math.ceil(stamp / step) - 1
+                        if bucket in buckets and buckets[bucket][3] != at:
+                            points.append((bucket, stamp, sample[key], at))
+                    points.sort(key=lambda point: point[3])
+                fills.extend(timed_gaps.values())
+                resumed = {gap["end"] for gap in timed_gaps.values()}
                 if planning and start < now and (not points or points[0][1] > start):
                     # The cycle starts full. Persist that assumed point separately
                     # from measured samples and interpolate only up to a real read.
@@ -260,7 +325,7 @@ class Statistics:
                 if not points:
                     continue
                 first = points[0]
-                leading = not planning and not any(at < first[1] for at in resets)
+                leading = not planning and not any(at < first[1] for at in timed_gaps)
                 for index, right in enumerate(points[1:]):
                     left = points[index]
                     # Equal endpoints across a missing interval are filled flat
@@ -286,7 +351,7 @@ class Statistics:
                             )
                         )
                         leading = False
-                    if not connected(left, right, weekly) and left[1] not in resets:
+                    if not connected(left, right, weekly) and left[3] not in timed_gaps:
                         # A recovery segment ends at the exact check, not at
                         # its minute. The next grid must not overwrite its tail.
                         begin = left[3] if left[3] in resumed else left[1]
