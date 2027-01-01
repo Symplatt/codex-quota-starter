@@ -1,8 +1,7 @@
 /* Pure chart calculations, shared by the browser and regression tests. */
 (() => {
   "use strict";
-  // These segments straddle two cycles. Keep their actual times even if
-  // both readings and the jump fall within one hourly display bucket.
+  // Keep reset and reconnect boundaries even within one hourly bucket.
   function timedSegments(history, ranges, key, start, end, weekly) {
     const segments = [];
     const idleGaps = weekly ? history.filter((p) => p.weeklyIdle) : [];
@@ -14,7 +13,7 @@
           from >= start &&
           range.start <= from &&
           range.end >= p.checkedAt &&
-          range.points?.some(([at, value]) => at === idle && value === p[key])
+          (idle === from || range.points?.some(([at, value]) => at === idle && value === p[key]))
         )
           intervals.push([from, idle, p.checkedAt, true]);
       }
@@ -26,12 +25,13 @@
         );
         const left = reads.find((p) => p.minute === from),
           right = reads.at(-1);
+        const leftAt = left?.checkedAt ?? from;
         // Imported measurements inside an older estimate take precedence.
         if (
           !right ||
           Math.floor(to / 60) !== right.minute / 60 ||
           reads.length !== (left ? 2 : 1) ||
-          (left && (left.checkedAt ?? from) >= stamp) ||
+          (left && (leftAt > stamp || (!idle && leftAt === stamp))) ||
           (right.checkedAt ?? right.minute) < stamp
         )
           continue;
@@ -51,10 +51,10 @@
             joined: points.length > 0 || shared,
           });
         };
-        if (left && !shared) add(left.checkedAt ?? from, left[key], false);
+        if (left && !shared) add(leftAt, left[key], false);
         const rightAt = Math.min(end, right.checkedAt ?? right.minute);
         for (const [at, value] of range.points || []) {
-          if (at <= (left?.checkedAt ?? from) || at > rightAt) continue;
+          if (at <= leftAt || at > rightAt) continue;
           if (!idle && at === stamp && left && left[key] < 100) add(at, left[key], true);
           if (at < rightAt)
             add(at, idle && at >= stamp ? right[key] : value, true, !idle && at === stamp);
@@ -73,7 +73,7 @@
     const segments = timedSegments(history, ranges, key, start, end, weekly);
     const inSegment = (at) => segments.some(({ from, to }) => at >= from && at <= to);
     const samples = new Map();
-    let cycleStart;
+    let cycleStart, firstWeekly;
     for (const point of history) {
       const checkedAt = point.checkedAt ?? point.minute;
       const sampledAt = planning ? checkedAt : point.minute;
@@ -81,6 +81,7 @@
       const bucket = weekly ? Math.ceil(sampledAt / 3600) - 1 : point.minute / 60;
       const at = weekly ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
       samples.set(bucket, { at, sampledAt, bucket, checkedAt, value: point[key] });
+      if (weekly && planning && !firstWeekly) firstWeekly = samples.get(bucket);
     }
     for (const fill of ranges) {
       for (const [sampledAt, value] of fill.points || []) {
@@ -89,7 +90,10 @@
         // Keep the cycle origin at its exact timestamp, including when the first
         // real read shares its minute/hour bucket. Real data at the origin wins.
         if (planning && sampledAt === start && value === 100) {
-          if (![...samples.values()].some((point) => point.sampledAt === start))
+          if (
+            firstWeekly?.sampledAt !== start &&
+            ![...samples.values()].some((point) => point.sampledAt === start)
+          )
             cycleStart = {
               at: start,
               sampledAt,
@@ -102,7 +106,9 @@
           continue;
         }
         if (samples.has(bucket) || sampledAt === origin) continue;
-        const at = weekly ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
+        // The initial planning grid is anchored to the exact weekly reset.
+        const initial = firstWeekly && sampledAt < firstWeekly.sampledAt;
+        const at = weekly && !initial ? Math.min(end, (bucket + 1) * 3600) : sampledAt;
         samples.set(bucket, {
           at,
           sampledAt,
@@ -115,6 +121,18 @@
       }
     }
     const points = [...samples.values()].filter((p) => !inSegment(p.sampledAt));
+    // The first reading after the weekly origin bounds the initial estimate.
+    // A later measurement from its hour must not move that endpoint.
+    if (
+      firstWeekly &&
+      !inSegment(firstWeekly.sampledAt) &&
+      (firstWeekly.sampledAt === start ||
+        (cycleStart && ranges.some((r) => r.start <= start && r.end >= firstWeekly.sampledAt)))
+    ) {
+      firstWeekly.at = firstWeekly.sampledAt;
+      firstWeekly.joined = true;
+      if (!points.includes(firstWeekly)) points.push(firstWeekly);
+    }
     for (const segment of segments) points.push(...segment.points);
     points.sort((a, b) => a.at - b.at);
     if (cycleStart) points.unshift(cycleStart);

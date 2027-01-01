@@ -1763,6 +1763,68 @@ test("gap corners preserve both slopes between samples in either direction", () 
   }
 });
 
+test("weekly charts separate equal reconnect readings from usage later in the hour", () => {
+  const key = "secondaryRemaining";
+  for (const planning of [false, true]) {
+    for (const resume of [1705, 30505]) {
+      const history = [
+        { minute: 600, checkedAt: 625, [key]: 84 },
+        { minute: resume - 25, checkedAt: resume, [key]: 84, weeklyIdle: [625, 625] },
+        { minute: resume + 575, checkedAt: resume + 600, [key]: 78 },
+      ];
+      const points = Array.from({ length: Math.floor(resume / 3600) }, (_, i) => [
+        (i + 1) * 3600,
+        84,
+      ]);
+      const fills = [{ key, planning, start: 625, end: resume, points }];
+      const chart = charts.chartData(history, 0, 36000, key, planning, fills);
+      assert.deepEqual(
+        chart.filter((p) => !p.synthetic).map((p) => p.value),
+        [84, 84, 78],
+      );
+      assert.equal(chart.at(-2).at, resume);
+      assert.ok(chart.slice(1, -1).every((p) => p.delta === 0));
+      assert.equal(chart.at(-1).delta, -6);
+      assert.ok(!charts.chartData(history, 0, 36000, key, planning).some((p) => p.at === resume));
+    }
+  }
+});
+
+test("weekly planning stops the initial estimate at the actual first read", () => {
+  const key = "secondaryRemaining";
+  for (const value of [100, 96]) {
+    const history = [
+      { minute: 8400, checkedAt: 8448, [key]: value },
+      { minute: 9600, checkedAt: 9617, [key]: 87 },
+    ];
+    const fills = [
+      {
+        key,
+        planning: true,
+        start: 1200,
+        end: 8448,
+        points: [
+          [1200, 100],
+          [4800, (100 + value) / 2],
+          [8400, 100 + ((value - 100) * 7200) / 7248],
+        ],
+      },
+    ];
+    const chart = charts.chartData(history, 1200, 11000, key, true, fills, 1200);
+    assert.deepEqual(
+      chart.filter((p) => !p.synthetic).map((p) => [p.checkedAt, p.value]),
+      [
+        [8448, value],
+        [9617, 87],
+      ],
+    );
+    assert.equal(chart.at(-2).at, 8448);
+    assert.equal(chart[1].at, 4800);
+    assert.ok(chart.slice(0, -1).every((p) => p.value >= value));
+    assert.equal(chart.at(-1).delta, 87 - value);
+  }
+});
+
 test("weekly charts hold the first full-window read flat from the five-hour reset", () => {
   const key = "secondaryRemaining";
   for (const planning of [false, true]) {

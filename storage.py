@@ -17,7 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 from quota_policy import BEIJING, WINDOW, evidence
-from quota_statistics import weekly_idle_start
+from quota_statistics import WEEK, weekly_idle_start
 
 
 class Store:
@@ -646,6 +646,7 @@ class Store:
         now = self.clock() if now is None else now
         points, primary, weekly = [], {}, {}
         primary_start = math.floor(now / 60) * 60 - WINDOW
+        plan_start = (current.get("weeklyResetAt") or 0) - WEEK
         with self.connect() as db:
             # The first read after a weekly reset may not be the last in its hour.
             edges = (
@@ -693,6 +694,9 @@ class Store:
                 if row["minute"] >= primary_start or row["minute"] in edges:
                     primary[row["minute"]] = point
                 if row["secondary_used"] is not None:
+                    if 0 < plan_start <= row["checked"]:
+                        primary[row["minute"]] = point
+                        plan_start = 0
                     # The existing history chart buckets minute timestamps;
                     # planning buckets actual check times. Keep the last valid
                     # sample for both so hour boundaries retain identical plots.

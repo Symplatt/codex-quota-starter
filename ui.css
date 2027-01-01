@@ -2955,6 +2955,22 @@ dialog.import-dialog {
   width: 1em;
   height: 1em;
 }
+.repository {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.repository > span {
+  min-width: 5em;
+}
+.repository a {
+  color: #315e46;
+  text-underline-offset: 3px;
+}
+.repository a:hover {
+  color: #19352e;
+}
 .page-nodes {
   position: fixed;
   right: max(18px, calc((100vw - 1080px) / 4 - 42px));

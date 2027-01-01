@@ -49,32 +49,40 @@ def connected(left, right, weekly):
 
 
 def weekly_idle_start(left, right):
-    """Use only consecutive reads from the same week spanning one primary reset."""
+    """Find the start of an estimated plateau ending at a full primary read."""
     start, end = left["checkedAt"], right["checkedAt"]
-    reset = left.get("primaryResetsAt")
     if (
         end - start <= 90
-        or left["primaryRemaining"] == 100
         or right["primaryRemaining"] != 100
-        or not reset
-        or not start < reset < end < reset + 5 * 3600
         or left["secondaryRemaining"] is None
         or right["secondaryRemaining"] is None
         or right["secondaryRemaining"] > left["secondaryRemaining"]
     ):
         return None
+    # Full weekly windows can report a moving deadline on every check.
+    if left["secondaryRemaining"] == right["secondaryRemaining"] == 100:
+        return start
     old, new = left.get("secondaryResetsAt"), right.get("secondaryResetsAt")
     if (old and old <= end) or (new and (new <= end or start < new - WEEK <= end)):
         return None
     if old and new and abs(new - old) > 5:
         return None
-    return reset
+    # Equal weekly readings need no assumption about how many primary
+    # windows elapsed. A drop can only be dated with a single known reset.
+    if left["secondaryRemaining"] == right["secondaryRemaining"]:
+        return start
+    reset = left.get("primaryResetsAt")
+    if left["primaryRemaining"] < 100 and reset and start < reset < end < reset + 5 * 3600:
+        return reset
+    return None
 
 
-def weekly_idle_gap(left, right, reset, planning):
+def weekly_idle_gap(left, right, idle, planning):
     start, end = left["checkedAt"], right["checkedAt"]
     before, after = left[KEYS[1]], right[KEYS[1]]
-    stamps = {reset, *range((int(start) // 3600 + 1) * 3600, math.ceil(end), 3600)}
+    stamps = set(range((int(start) // 3600 + 1) * 3600, math.ceil(end), 3600))
+    if idle > start:
+        stamps.add(idle)
     return dict(
         key=KEYS[1],
         planning=planning,
@@ -83,9 +91,7 @@ def weekly_idle_gap(left, right, reset, planning):
         points=[
             [
                 at,
-                after
-                if at >= reset
-                else before + (after - before) * (at - start) / (reset - start),
+                after if at >= idle else before + (after - before) * (at - start) / (idle - start),
             ]
             for at in sorted(stamps)
         ],
@@ -261,6 +267,7 @@ class Statistics:
                 buckets = {}
                 timed_gaps = {}
                 idle_edges = {}
+                first_at, first_value = start, 100
                 previous = None
                 prior_read = None
                 for sample in data["samples"]:
@@ -286,6 +293,10 @@ class Statistics:
                                 timed_gaps[previous["checkedAt"]] = gap
                         previous = sample
                     if start <= stamp <= min(end, now) and sample[key] is not None:
+                        # A reconnect can be the first read of a new week,
+                        # with no previous reading inside the planning window.
+                        if planning and not buckets:
+                            first_at, first_value = stamp, sample[key]
                         bucket = math.ceil(stamp / step) - 1 if weekly else sample["minute"] // step
                         buckets[bucket] = (bucket, stamp, sample[key], sample["checkedAt"])
                 # A short gap can start and end in the first hour. Keep its
@@ -300,10 +311,9 @@ class Statistics:
                     points.sort(key=lambda point: point[3])
                 fills.extend(timed_gaps.values())
                 resumed = {gap["end"] for gap in timed_gaps.values()}
-                if planning and start < now and (not points or points[0][1] > start):
+                if planning and start < now and (not points or first_at > start):
                     # The cycle starts full. Persist that assumed point separately
                     # from measured samples and interpolate only up to a real read.
-                    first_at, first_value = (points[0][1], points[0][2]) if points else (start, 100)
                     count = max(1, math.ceil((first_at - start) / step))
                     fills.append(
                         dict(

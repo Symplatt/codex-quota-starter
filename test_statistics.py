@@ -423,7 +423,63 @@ class StatisticsTests(unittest.TestCase):
         Statistics(other).apply(stats.export())
         self.assertEqual(other.quota_history(compact=True), history)
 
-    def test_weekly_idle_requires_a_single_primary_recovery_in_the_same_week(self):
+    def test_equal_weekly_reads_stay_flat_across_long_full_reconnect(self):
+        start = self.now[0] - 20 * 3600
+        left, resumed, later = start + 700, start + 9 * 3600 + 605, start + 9 * 3600 + 1800
+        deadline = start + 604800
+        self.store.set(
+            "current", {"account": "A", "secondary": {"usedPercent": 22}, "weeklyResetAt": deadline}
+        )
+        for at, used in [(left, 16), (resumed, 16), (later, 22)]:
+            self.store.sample(
+                "A",
+                {
+                    "primary": {"usedPercent": 20 if at == later else 0},
+                    "secondary": {"usedPercent": used, "resetsAt": deadline},
+                },
+                at,
+            )
+        stats = Statistics(self.store)
+        samples = stats.export()["samples"]
+        stats.fill_all("A", automatic=True)
+        for planning in (False, True):
+            gap = next(
+                f
+                for f in stats.fills()
+                if f["key"] == "secondaryRemaining"
+                and f["planning"] == planning
+                and f["start"] <= left < f["end"]
+            )
+            self.assertEqual(gap["end"], resumed)
+            self.assertEqual([v for at, v in gap["points"] if at > left], [84] * 9)
+        history = self.store.quota_history(compact=True)
+        self.assertEqual([p["secondaryRemaining"] for p in history], [84, 84, 78])
+        self.assertEqual(history[1]["weeklyIdle"], [left, left])
+        self.assertIn("没有需要", stats.fill_all("A")["message"])
+        self.assertEqual(stats.export()["samples"], samples)
+
+    def test_weekly_planning_origin_stops_at_first_read_after_reconnect(self):
+        start = self.now[0] - 16 * 3600
+        resumed = start + 7 * 3600 + 1228
+        self.store.set(
+            "current",
+            {"account": "A", "secondary": {"usedPercent": 13}, "weeklyResetAt": start + 604800},
+        )
+        for at, used in [(start - 3600, 27), (resumed, 0), (resumed + 900, 13)]:
+            self.store.sample(
+                "A",
+                {"primary": {"usedPercent": used}, "secondary": {"usedPercent": used}},
+                at,
+            )
+        stats = Statistics(self.store)
+        stats.fill_all("A", automatic=True)
+        plan = next(f for f in stats.fills() if f["key"] == "secondaryRemaining" and f["planning"])
+        self.assertEqual(plan["end"], resumed)
+        self.assertEqual([v for _, v in plan["points"]], [100] * 8)
+        self.assertIn(resumed, [p["checkedAt"] for p in self.store.quota_history(compact=True)])
+        self.assertIn("没有需要", stats.fill_all("A")["message"])
+
+    def test_declining_weekly_idle_requires_a_single_primary_recovery_in_the_same_week(self):
         left = dict(
             checkedAt=10,
             primaryRemaining=15,
@@ -445,6 +501,11 @@ class StatisticsTests(unittest.TestCase):
             self.assertIsNone(weekly_idle_start(left, right | change))
         self.assertIsNone(weekly_idle_start(left | dict(primaryResetsAt=None), right))
         self.assertIsNone(weekly_idle_start(left | dict(secondaryResetsAt=95), right))
+        equal = right | dict(secondaryRemaining=86)
+        self.assertEqual(weekly_idle_start(left | dict(primaryResetsAt=None), equal), 10)
+        self.assertEqual(weekly_idle_start(left, equal | dict(checkedAt=18100)), 10)
+        self.assertIsNone(weekly_idle_start(left, equal | dict(secondaryResetsAt=604950)))
+        self.assertIsNone(weekly_idle_start(left, equal | dict(primaryRemaining=99)))
 
     def test_weekly_idle_inside_first_hour_preserves_planning_origin(self):
         hour = self.now[0] - 3600
