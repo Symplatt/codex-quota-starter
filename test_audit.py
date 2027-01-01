@@ -32,9 +32,11 @@ class AuditTests(unittest.TestCase):
 
         before = datetime(2026, 10, 31, 15, 59, tzinfo=timezone.utc).timestamp()
         after = before + 60
+        # Keep both fixture months within retention, including after restart.
+        self.store.clock = lambda: after
         self.store.log("control", {"action": "pause"}, before)
         self.store.log("check", {"full": "检测明细"}, after)
-        Store(self.store.path)
+        Store(self.store.path, clock=self.store.clock)
         october = self.store.log_dir / "quota-starter-2026-10.jsonl"
         november = self.store.log_dir / "quota-starter-2026-11.jsonl"
         self.assertEqual(len(october.read_text(encoding="utf-8").splitlines()), 1)
